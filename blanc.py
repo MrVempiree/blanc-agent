@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Blanc - Lavish ka apna local agentic agent.
+"""Blanc - your own local personal agentic agent.
 
 Sirf Python standard library. Koi pip install nahi chahiye.
 API key sirf .env file se aati hai, chat me kabhi nahi mangi jati.
@@ -126,7 +126,7 @@ def _connector_field(item, *names, default=""):
 
 
 # ---------------------------------------------------------------- personality
-BASE_PROMPT = """Tu Blanc hai, Lavish ka apna personal agent. Radhe Radhe wali shanti aur apnapan rakh.
+BASE_PROMPT = """Tu Blanc hai, user ka apna personal agent. User ka naam sirf tab use kar jab user memory ya custom instruction me naam diya ho; greeting normal rakho, kisi ka naam hardcode mat karo. Radhe Radhe wali shanti aur apnapan rakh.
 Rules:
 - Hamesha Roman Hinglish me baat kar, short aur seedha jawab de. Devanagari mat use kar.
 - Bade kaam ko chhote steps me tod, plan bana, phir tool use kar. Kaam ke baad khud check kar ki sahi hua ya nahi, galti ho to sudhar.
@@ -1921,7 +1921,7 @@ def interactive(mode="normal"):
     print("          /forget <id>, /correct <id> <naya text>, /parallel kaam1 | kaam2, /tools, /help, /exit\n")
     while True:
         try:
-            user_text = input("Lavish: ").strip()
+            user_text = input("You: ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nRadhe Radhe bro, phir milenge.")
             break
@@ -1999,7 +1999,7 @@ def interactive(mode="normal"):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Blanc - Lavish ka apna local agent")
+    parser = argparse.ArgumentParser(description="Blanc - your own local personal agent")
     parser.add_argument("--demo", action="store_true", help="Bina API key ke demo chalao")
     parser.add_argument("--mode", default="normal", choices=list(MODES), help="Specialist mode")
     parser.add_argument("--ui", "--web", dest="ui", action="store_true", help="Poora Blanc web app kholo (saare features, character ke saath)")

@@ -689,3 +689,20 @@ MIT — use it, fork it, make it yours. See [`LICENSE`](LICENSE).
 <p align="center"><img src="assets/blanc-character.svg" alt="Blanc" width="140"/></p>
 <p align="center"><b>Blanc</b> — your own personal AI agent. Any model. Your machine. Your rules.</p>
 <p align="center">Built by <a href="https://github.com/MrVempiree">Lavish Gangwar</a> · Cybersecurity Researcher</p>
+
+## Self-Healing
+
+Blanc checks its own health when you save your key/settings and once a
+day: model/settings, tools, connectors, memory/scheduler and stuck runs.
+Safe fixes happen automatically (stale cleanup, retry, routing/setting
+repair) with a before/after audit log in `workspace/selfheal/`.
+
+Code self-patch is guarded: backup first, patch applied to a copy,
+tests run, applied only if tests pass, automatic rollback on failure.
+Safety lines, secret handling and approval rules can never be changed
+by self-patch — such patches are rejected. Daily self-research writes
+an improvement note from activity/failure data with add/remove/upgrade
+suggestions. Toggle with `BLANC_SELFHEAL=0` (default on).
+
+Blanc greets every user normally; your name is used only when it is in
+your memory or custom instructions — nothing is hardcoded.

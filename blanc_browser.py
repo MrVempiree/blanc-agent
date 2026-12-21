@@ -16,7 +16,7 @@ _USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BlancAgent"
 _MAX_TEXT_CHARS = 8000
 
 PLAYWRIGHT_MISSING = (
-    "Browser automation ke liye Playwright installed nahi hai, Lavish.\n"
+    "Browser automation ke liye Playwright installed nahi hai.\n"
     "Install karne ke liye ye do command chalao:\n"
     "  pip install playwright\n"
     "  playwright install chromium\n"
@@ -104,7 +104,7 @@ def web_search(query, max_results=5, opener=None):
     """DuckDuckGo se keyless web search. Kabhi raise nahi karta."""
     query = (query or "").strip()
     if not query:
-        return "Search ke liye kuch likho to sahi, Lavish. Query khaali hai."
+        return "Search ke liye kuch likho to sahi. Query khaali hai."
     try:
         max_results = max(1, int(max_results))
     except Exception:
@@ -115,15 +115,15 @@ def web_search(query, max_results=5, opener=None):
         page = fetch(url)
     except Exception as exc:
         return (
-            f"Web search nahi ho paya, Lavish. Internet check karo ya thodi der baad try karo. "
+            f"Web search nahi ho paya. Internet check karo ya thodi der baad try karo. "
             f"(error: {exc})"
         )
     try:
         results = parse_duckduckgo_html(page)[:max_results]
     except Exception as exc:
-        return f"Search results padh nahi paya, Lavish. (error: {exc})"
+        return f"Search results padh nahi paya. (error: {exc})"
     if not results:
-        return f"'{query}' ke liye koi result nahi mila, Lavish. Kuch aur shabdon me try karo."
+        return f"'{query}' ke liye koi result nahi mila. Kuch aur shabdon me try karo."
     lines = [f"'{query}' ke search results:"]
     for i, result in enumerate(results, 1):
         lines.append(f"\n{i}. {result['title']}")
@@ -198,12 +198,12 @@ def fetch_url_text(url, opener=None):
     url = (url or "").strip()
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return "Sirf http:// ya https:// wala sahi URL do, Lavish. Ye URL nahi chalega."
+        return "Sirf http:// ya https:// wala sahi URL do. Ye URL nahi chalega."
     fetch = opener or _default_opener
     try:
         page = fetch(url)
     except Exception as exc:
-        return f"Page khul nahi paya, Lavish: {url}\nInternet ya URL check karo. (error: {exc})"
+        return f"Page khul nahi paya: {url}\nInternet ya URL check karo. (error: {exc})"
     title, text = extract_page(page)
     if len(text) > _MAX_TEXT_CHARS:
         text = text[:_MAX_TEXT_CHARS].rstrip() + "\n\n... (aage ka text kata gaya hai)"
@@ -259,7 +259,7 @@ class BrowserAutomation:
         except Exception as exc:
             self.close()
             return None, (
-                f"Browser khul nahi paya, Lavish. (error: {exc})\n"
+                f"Browser khul nahi paya. (error: {exc})\n"
                 "Agar Chromium download nahi hua hai to chalao: playwright install chromium"
             )
 
@@ -267,7 +267,7 @@ class BrowserAutomation:
         url = (url or "").strip()
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            return "Sirf http:// ya https:// wala sahi URL do, Lavish."
+            return "Sirf http:// ya https:// wala sahi URL do."
         page, error = self._ensure_page()
         if error:
             return error
@@ -275,7 +275,7 @@ class BrowserAutomation:
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
             return f"Page khul gaya: {page.title()} ({page.url})"
         except Exception as exc:
-            return f"Page khul nahi paya, Lavish: {url} (error: {exc})"
+            return f"Page khul nahi paya: {url} (error: {exc})"
 
     def read_text(self):
         page, error = self._ensure_page()
@@ -285,7 +285,7 @@ class BrowserAutomation:
             text = page.inner_text("body")
             title = page.title()
         except Exception as exc:
-            return f"Page ka text padh nahi paya, Lavish. (error: {exc})"
+            return f"Page ka text padh nahi paya. (error: {exc})"
         text = (text or "").strip()
         if len(text) > _MAX_TEXT_CHARS:
             text = text[:_MAX_TEXT_CHARS].rstrip() + "\n\n... (aage ka text kata gaya hai)"
@@ -299,7 +299,7 @@ class BrowserAutomation:
             page.click(selector, timeout=10000)
             return f"Click ho gaya: {selector} (ab page: {page.url})"
         except Exception as exc:
-            return f"Click nahi ho paya, Lavish: {selector} (error: {exc})"
+            return f"Click nahi ho paya: {selector} (error: {exc})"
 
     def fill(self, selector, text):
         page, error = self._ensure_page()
@@ -309,14 +309,14 @@ class BrowserAutomation:
             page.fill(selector, text, timeout=10000)
             return f"Bhar diya: {selector}"
         except Exception as exc:
-            return f"Field bhar nahi paya, Lavish: {selector} (error: {exc})"
+            return f"Field bhar nahi paya: {selector} (error: {exc})"
 
     def submit(self, selector):
         """Form submit / final button - pehle approval, phir click."""
         if self.gate is None or not self.gate.request(
             f"Browser me submit/click karna hai: {selector}"
         ):
-            return "Submit rok diya gaya, Lavish - approval nahi mila. Kuch bheja nahi gaya."
+            return "Submit rok diya gaya - approval nahi mila. Kuch bheja nahi gaya."
         return self.click(selector)
 
     def screenshot(self, path):
@@ -330,7 +330,7 @@ class BrowserAutomation:
             page.screenshot(path=str(target))
             return f"Screenshot save ho gaya: {target}"
         except Exception as exc:
-            return f"Screenshot nahi ban paya, Lavish. (error: {exc})"
+            return f"Screenshot nahi ban paya. (error: {exc})"
 
     def close(self):
         try:
@@ -346,4 +346,4 @@ class BrowserAutomation:
         self._context = None
         self._page = None
         self._playwright = None
-        return "Browser band ho gaya, Lavish."
+        return "Browser band ho gaya."
