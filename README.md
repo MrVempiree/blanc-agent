@@ -596,7 +596,7 @@ blanc-agent/
 
 ## Tests
 
-443 tests cover the core, connectors, voice, safety, bug bounty, model
+442 tests cover the core, connectors, voice, safety, bug bounty, model
 fetching, scheduler, sub-agents, and documents.
 
 ```bash
