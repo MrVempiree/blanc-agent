@@ -1,36 +1,37 @@
 """Blanc — Aureluis Trade paper-trading module.
 
-PAPER TRADING ONLY. Is module me real paisa, broker login, exchange API key
-ya asli order ka koi code hai hi nahi — hai bhi nahi hona chahiye. Sirf:
-  1. Kraken public price (keyless, sirf padhna)
-  2. Nakli Rs 1,00,000 se paper portfolio (SQLite)
-  3. Signal analysis (EMA/RSI/VWAP) — analysis only, auto-trade kabhi nahi
+PAPER TRADING ONLY. This module contains no code for real money, broker
+logins, exchange API keys, or real orders — and it never should. Only:
+  1. Kraken public prices (keyless, read-only)
+  2. A paper portfolio with a fictional Rs 1,00,000 (SQLite)
+  3. Signal analysis (EMA/RSI/VWAP) — analysis only, never auto-trading
 
-Currency decision (imaandari se):
-  Kraken price USD me deta hai, paper account INR (Rs) me hai. Dono ko jodne
-  ke liye ek FIXED, configurable USDINR rate use hota hai:
-  env BLANC_USDINR (ya USDINR), default 83.0. Ye rate APPROXIMATE hai —
-  asli market rate nahi, live FX feed nahi. Har trade par usi rate se
-  price_inr = price_usd * rate ban kar DB me save hota hai, isliye P&L math
-  andar se poora consistent hai. Rate badlo to purane trades nahi badalte,
-  sirf naye trades aur report ki current value naye rate se banti hai.
-  User ko har jagah "approx rate" likh kar dikhaya jata hai.
+Currency decision (stated honestly):
+  Kraken prices are in USD; the paper account is in INR (Rs). They are
+  linked by one FIXED, configurable USDINR rate: env BLANC_USDINR (or
+  USDINR), default 83.0. This rate is APPROXIMATE — not the real market
+  rate and not a live FX feed. Every trade saves
+  price_inr = price_usd * rate in the DB, so the P&L math is fully
+  internally consistent. Changing the rate does not alter old trades;
+  only new trades and the report's current value use the new rate.
+  The user always sees it labelled as an "approx rate".
 
-Fees: har side 0.1% (buy par bhi, sell par bhi) — scalping me fees profit
-kha jati hain, isliye paper result me fees hamesha gini jati hain.
+Fees: 0.1% on each side (buy and sell) — in scalping, fees eat the
+profit, so paper results always include fees.
 
-Buy ka matlab: amount_inr = cash se kul kitna katega (fee samet).
+Buy semantics: amount_inr = the total deducted from cash (including fee).
   fee = amount * 0.1%, qty = (amount - fee) / price_inr.
-  Cost basis = amount (fee samet), isliye avg price break-even price hai.
-Sell ka matlab: qty coin becho, gross = qty * price_inr,
-  fee = gross * 0.1%, cash me gross - fee aata hai.
+  Cost basis = amount (including fee), so the average price is the
+  break-even price.
+Sell semantics: sell qty coins, gross = qty * price_inr,
+  fee = gross * 0.1%, and gross - fee is added to cash.
   Realized P&L = (gross - fee) - qty * avg_price.
-Is hisaab se hamesha: cash + holdings value = start cash + realized +
-unrealized P&L. Koi number sajaya nahi gaya.
+With this accounting, always: cash + holdings value = start cash +
+realized + unrealized P&L. No number is dressed up.
 
-DB tables (apni alag, MemoryStore ki tables ko haath nahi lagta):
+DB tables (its own; MemoryStore tables are untouched):
   paper_portfolio(coin, qty, avg_price_inr)  — holdings; 'INR' row = cash
-  paper_trades(...)                          — har paper trade ka record
+  paper_trades(...)                          — record of every paper trade
 """
 import json
 import os
@@ -40,15 +41,15 @@ from datetime import datetime
 
 PAPER_ONLY = True
 
-START_CASH_INR = 100000.0          # nakli Rs 1,00,000
-FEE_RATE = 0.001                   # 0.1% har side
-DEFAULT_USDINR = 83.0              # approximate fixed rate, env se badal sakte ho
+START_CASH_INR = 100000.0          # fictional Rs 1,00,000
+FEE_RATE = 0.001                   # 0.1% per side
+DEFAULT_USDINR = 83.0              # approximate fixed rate; can be changed via env
 
 # Coin -> Kraken pair mapping.
-# Kraken apne purane naam use karta hai: BTC ko XBT, DOGE ko XDG kehta hai.
-# Baaki coins seedhe <COIN>USD hain. Response me result ki key canonical
-# naam hoti hai (jaise XXBTZUSD, XDGUSD), isliye parsing me key ka naam
-# assume nahi karte — result ki pehli value lete hain.
+# Kraken uses its legacy names: BTC is XBT, DOGE is XDG.
+# Other coins are plain <COIN>USD. In responses, the result key is the
+# canonical name (e.g. XXBTZUSD, XDGUSD), so parsing does not assume the
+# key name — it takes the first value in result.
 COIN_PAIRS = {
     "BTC": "XBTUSD",
     "ETH": "ETHUSD",
@@ -64,44 +65,44 @@ KRAKEN_TICKER_URL = "https://api.kraken.com/0/public/Ticker"
 KRAKEN_OHLC_URL = "https://api.kraken.com/0/public/OHLC"
 _OHLC_INTERVALS = (1, 5, 15, 30, 60, 240, 1440, 10080, 21600)
 
-# Env me ye naam dikhe to matlab koi real broker/exchange key ghusane ki
-# koshish kar raha hai — paper module wahi ruk jayega. LLM wali API keys
-# (OPENAI_API_KEY wagera) is list me nahi hain, unse koi dikkat nahi.
+# If one of these names appears in env, someone is trying to insert a
+# real broker/exchange key — the paper module stops right there. LLM API
+# keys (OPENAI_API_KEY etc.) are not in this list and are fine.
 _BROKER_KEY_WORDS = ("BROKER", "KRAKEN", "BINANCE", "COINDCX", "COINBASE",
                      "BYBIT", "WAZIRX", "ZERODHA", "UPSTOX", "GROWW", "ANGELONE")
 
 
 class TradeError(Exception):
-    """Paper trade ki har galti — message hamesha simple Hinglish me."""
+    """Every paper-trade error — the message is always in plain English."""
 
 
 def real_trade_blocked(*args, **kwargs):
-    """Real-money trade ki maang par parent ye tool wire kar sakta hai."""
-    return ("Real paisa wala trade Blanc nahi karega, broh. Ye sirf paper "
-            "trading hai — nakli paisa, practice ke liye. Broker/exchange "
-            "login ya API key kabhi mat do. Asli trade karna hai to woh "
-            "tum khud apne haath se karoge, pehle paper par prove karo.")
+    """The parent can wire this tool for real-money trade requests."""
+    return ("Blanc will not trade with real money. This is paper "
+            "trading only — fictional money, for practice. Never share a "
+            "broker/exchange login or API key. If you want to trade for real, "
+            "do it yourself manually, and prove it on paper first.")
 
 
 def assert_paper_only(env=None):
-    """Env me broker/exchange key dikhe to ruk jao. Paper only, pakka."""
-    if not PAPER_ONLY:  # kabhi True se hataya gaya to bhi rukna hai
-        raise TradeError("PAPER_ONLY band hai — trade module nahi chalega. "
-                         "Real paisa wala code yahan allowed nahi hai.")
+    """Stop if a broker/exchange key appears in env. Paper only, guaranteed."""
+    if not PAPER_ONLY:  # must stop even if this is ever changed from True
+        raise TradeError("PAPER_ONLY is off — the trade module will not run. "
+                         "Real-money code is not allowed here.")
     for key in (env or {}):
         upper = str(key).upper()
         if any(word in upper for word in _BROKER_KEY_WORDS) and (
                 "KEY" in upper or "SECRET" in upper or "TOKEN" in upper
                 or "PASSWORD" in upper or "BROKER" in upper):
             raise TradeError(
-                f"Env me '{key}' dikha — ye real broker/exchange key lagti "
-                "hai. Blanc sirf paper trading karta hai, real key yahan "
-                "mat rakho. Woh key hatao, phir paper trade chalega.")
+                f"'{key}' was found in env — this looks like a real broker/exchange key. "
+                "Blanc only does paper trading; do not keep a real key here. "
+                "Remove that key, then paper trading will work.")
     return True
 
 
 def normalize_coin(coin):
-    """'btc', 'BTC/USD', 'XBT' sab -> 'BTC'. Galat coin par Hinglish error."""
+    """'btc', 'BTC/USD', 'XBT' all -> 'BTC'. Error for an invalid coin."""
     c = str(coin or "").strip().upper()
     for sep in ("/", "-", "_"):
         if sep in c:
@@ -109,13 +110,13 @@ def normalize_coin(coin):
     c = _COIN_ALIASES.get(c, c)
     if c not in COIN_PAIRS:
         raise TradeError(
-            f"'{coin}' coin supported nahi hai. Sirf ye coins hain: "
+            f"Coin '{coin}' is not supported. Supported coins: "
             + ", ".join(SUPPORTED_COINS) + ".")
     return c
 
 
 def _pair_for(pair_or_coin):
-    """Coin naam ('BTC') ya seedha Kraken pair ('XBTUSD') dono chalenge."""
+    """A coin name ('BTC') or a direct Kraken pair ('XBTUSD') both work."""
     raw = str(pair_or_coin or "").strip().upper()
     try:
         return COIN_PAIRS[normalize_coin(raw)]
@@ -132,7 +133,7 @@ def _default_transport(url):
 
 
 def _kraken_get(url, transport):
-    """Transport = callable(url) -> parsed JSON dict. Tests fake dete hain."""
+    """Transport = callable(url) -> parsed JSON dict. Tests pass a fake."""
     fetch = transport or _default_transport
     try:
         data = fetch(url)
@@ -140,30 +141,30 @@ def _kraken_get(url, transport):
         raise
     except Exception as exc:
         raise TradeError(
-            "Kraken se price nahi aaya — net check karo aur dobara try "
-            f"karo. (Error: {exc})") from exc
+            "Could not get a price from Kraken — check your connection and try "
+            f"again. (Error: {exc})") from exc
     if not isinstance(data, dict):
-        raise TradeError("Kraken ka jawab samajh nahi aaya, dobara try karo.")
+        raise TradeError("The Kraken response could not be understood; please try again.")
     errors = data.get("error") or []
     if errors:
-        raise TradeError("Kraken ne error diya: " + "; ".join(map(str, errors))
-                         + ". Coin/pair check karke dobara try karo.")
+        raise TradeError("Kraken returned an error: " + "; ".join(map(str, errors))
+                         + ". Check the coin/pair and try again.")
     result = data.get("result")
     if not isinstance(result, dict) or not result:
-        raise TradeError("Kraken ke jawab me price data nahi mila, "
-                         "dobara try karo.")
+        raise TradeError("No price data in the Kraken response; "
+                         "please try again.")
     return result
 
 
 def fetch_ticker(pair, transport=None):
-    """Kraken public ticker. pair = coin ('BTC') ya Kraken pair ('XBTUSD').
+    """Kraken public ticker. pair = a coin ('BTC') or Kraken pair ('XBTUSD').
 
     Return: dict(pair, last, bid, ask, high, low, volume, vwap, open)
-    sab USD floats. Keyless hai, koi login nahi chahiye.
+    all USD floats. Keyless; no login required.
     """
     kraken_pair = _pair_for(pair)
     result = _kraken_get(f"{KRAKEN_TICKER_URL}?pair={kraken_pair}", transport)
-    # Result ki key canonical naam hoti hai (XXBTZUSD wagera) — pehli value lo.
+    # The result key is the canonical name (XXBTZUSD etc.) — take the first value.
     raw = next(iter(result.values()))
     try:
         return {
@@ -178,21 +179,21 @@ def fetch_ticker(pair, transport=None):
             "open": float(raw["o"]),
         }
     except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise TradeError("Kraken ticker ka format samajh nahi aaya, "
-                         "dobara try karo.") from exc
+        raise TradeError("The Kraken ticker format could not be understood; "
+                         "please try again.") from exc
 
 
 def fetch_ohlc(pair, interval=5, transport=None):
-    """Kraken public OHLC candles. interval minutes me (5 = scalping default).
+    """Kraken public OHLC candles. interval is in minutes (5 = scalping default).
 
-    Return: list of dict(ts, open, high, low, close, vwap, volume), USD me.
-    Aakhri candle abhi ban rahi hoti hai (Kraken ki aadat) — signal me ye
-    baat yaad rakho, woh candle badal sakti hai.
+    Returns: list of dict(ts, open, high, low, close, vwap, volume), in USD.
+    The last candle is still forming (Kraken behavior) — keep that in
+    mind for signals, as that candle can still change.
     """
     kraken_pair = _pair_for(pair)
     if int(interval) not in _OHLC_INTERVALS:
         raise TradeError(
-            f"Interval {interval} minute supported nahi hai. Inme se chuno: "
+            f"Interval {interval} minutes is not supported. Choose one of: "
             + ", ".join(map(str, _OHLC_INTERVALS)) + ".")
     url = f"{KRAKEN_OHLC_URL}?pair={kraken_pair}&interval={int(interval)}"
     result = _kraken_get(url, transport)
@@ -202,8 +203,8 @@ def fetch_ohlc(pair, interval=5, transport=None):
             rows = value
             break
     if rows is None:
-        raise TradeError("Kraken ke jawab me candle data nahi mila, "
-                         "dobara try karo.")
+        raise TradeError("No candle data in the Kraken response; "
+                         "please try again.")
     candles = []
     try:
         for r in rows:
@@ -214,26 +215,26 @@ def fetch_ohlc(pair, interval=5, transport=None):
                 "vwap": float(r[5]), "volume": float(r[6]),
             })
     except (IndexError, TypeError, ValueError) as exc:
-        raise TradeError("Kraken candle ka format samajh nahi aaya, "
-                         "dobara try karo.") from exc
+        raise TradeError("The Kraken candle format could not be understood; "
+                         "please try again.") from exc
     return candles
 
 
 # ---------------------------------------------------------------- indicators
-# Pure functions — koi DB nahi, koi trade nahi, sirf hisaab.
+# Pure functions — no DB, no trading, just calculations.
 
 def ema(values, period):
-    """Exponential Moving Average ki poori list (values jitni lambi).
+    """Full Exponential Moving Average list (same length as values).
 
-    Seed pehli value se hota hai, k = 2/(period+1). Ye simple aur test
-    karne layak tareeka hai; shuru ki values thodi kam bharosemand hoti
-    hain, isliye signal ke liye kaafi candles chahiye.
+    Seeded with the first value, k = 2/(period+1). This is a simple,
+    testable approach; early values are less reliable, so signals need
+    enough candles.
     """
     vals = [float(v) for v in values]
     if not vals:
-        raise ValueError("EMA ke liye values khaali hain.")
+        raise ValueError("Values for EMA are empty.")
     if int(period) < 1:
-        raise ValueError("EMA period kam se kam 1 hona chahiye.")
+        raise ValueError("EMA period must be at least 1.")
     k = 2.0 / (int(period) + 1)
     out = [vals[0]]
     for v in vals[1:]:
@@ -242,20 +243,20 @@ def ema(values, period):
 
 
 def rsi(values, period=14):
-    """Relative Strength Index (Wilder smoothing), aakhri value 0-100.
+    """Relative Strength Index (Wilder smoothing), final value 0-100.
 
-    70 ke upar = overbought (bahut tez chadh chuka), 30 ke neeche =
-    oversold (bahut gir chuka). Sirf upar gaya to 100, sirf neeche to 0,
-    bilkul flat to 50.
+    Above 70 = overbought (risen too fast), below 30 = oversold
+    (fallen too far). Only up moves give 100, only down moves give 0,
+    and completely flat gives 50.
     """
     vals = [float(v) for v in values]
     period = int(period)
     if period < 1:
-        raise ValueError("RSI period kam se kam 1 hona chahiye.")
+        raise ValueError("RSI period must be at least 1.")
     if len(vals) <= period:
         raise ValueError(
-            f"RSI ke liye kam se kam {period + 1} values chahiye, "
-            f"mili {len(vals)}.")
+            f"RSI needs at least {period + 1} values; "
+            f"got {len(vals)}.")
     gains, losses = [], []
     for prev, cur in zip(vals, vals[1:]):
         diff = cur - prev
@@ -275,7 +276,7 @@ def rsi(values, period=14):
 
 
 def _candle_parts(candle):
-    """Candle dict ya Kraken list row -> (high, low, close, volume)."""
+    """Candle dict or Kraken list row -> (high, low, close, volume)."""
     if isinstance(candle, dict):
         return (float(candle["high"]), float(candle["low"]),
                 float(candle["close"]), float(candle.get("volume", 0.0)))
@@ -284,15 +285,15 @@ def _candle_parts(candle):
 
 
 def vwap(candles):
-    """Volume Weighted Average Price — din ka 'sahi daam' jaisa reference.
+    """Volume Weighted Average Price — a reference for the day's fair price.
 
-    Typical price (high+low+close)/3 ko volume se weight karke average.
-    Volume bilkul zero ho to simple average de dete hain (jhootha number
-    banane se achha hai seedha average, aur caller ko pata rahe).
+    The typical price (high+low+close)/3, averaged with volume weights.
+    If volume is entirely zero, a simple average is returned (better a
+    plain average than a fabricated number, and the caller can tell).
     """
     rows = [_candle_parts(c) for c in candles]
     if not rows:
-        raise ValueError("VWAP ke liye candles khaali hain.")
+        raise ValueError("Candles for VWAP are empty.")
     total_vol = sum(r[3] for r in rows)
     if total_vol <= 0:
         return sum((r[0] + r[1] + r[2]) / 3.0 for r in rows) / len(rows)
@@ -300,22 +301,22 @@ def vwap(candles):
 
 
 def scalping_signal(candles, fast=9, slow=21, rsi_period=14):
-    """EMA trend + VWAP position + RSI filter se LONG/SHORT/HOLD analysis.
+    """LONG/SHORT/HOLD analysis from EMA trend + VWAP position + RSI filter.
 
-    ANALYSIS ONLY — ye function kabhi trade nahi karta, sirf samjhata hai.
-    Signal ka matlab guarantee bilkul nahi; chhota sample dekh kar strategy
-    ko proven mat samjho.
+    ANALYSIS ONLY — this function never trades; it only explains.
+    A signal is not a guarantee; do not treat a strategy as proven from
+    a small sample.
 
-    Return: dict(signal, reasons[Hinglish], ema_fast, ema_slow, rsi, vwap,
-    price). Data kam ho to HOLD + wajah.
+    Returns: dict(signal, reasons, ema_fast, ema_slow, rsi, vwap, price).
+    With too little data, HOLD plus the reason.
     """
     closes = [_candle_parts(c)[2] for c in candles]
     need = max(slow, rsi_period) + 1
     if len(closes) < need:
         return {"signal": "HOLD",
-                "reasons": [f"Data kam hai — kam se kam {need} candles "
-                            f"chahiye, mili {len(closes)}. Abhi koi signal "
-                            "bharosemand nahi, HOLD rakho."],
+                "reasons": [f"Not enough data — at least {need} candles "
+                            f"are needed, got {len(closes)}. No signal is "
+                            "reliable yet; stay on HOLD."],
                 "ema_fast": None, "ema_slow": None, "rsi": None,
                 "vwap": None, "price": closes[-1] if closes else None}
     ema_fast_list = ema(closes, fast)
@@ -330,54 +331,54 @@ def scalping_signal(candles, fast=9, slow=21, rsi_period=14):
     trend_up = ema_fast > ema_slow
     trend_down = ema_fast < ema_slow
     if prev_fast <= prev_slow and trend_up:
-        reasons.append(f"EMA{fast} ne EMA{slow} ko abhi upar cross kiya — "
-                       "chhota trend upar ki taraf muda hai.")
+        reasons.append(f"EMA{fast} has just crossed above EMA{slow} — "
+                       "the short-term trend has turned upward.")
     elif prev_fast >= prev_slow and trend_down:
-        reasons.append(f"EMA{fast} ne EMA{slow} ko abhi neeche cross kiya — "
-                       "chhota trend neeche ki taraf muda hai.")
+        reasons.append(f"EMA{fast} has just crossed below EMA{slow} — "
+                       "the short-term trend has turned downward.")
     elif trend_up:
-        reasons.append(f"EMA{fast} EMA{slow} ke upar hai — trend upar hai.")
+        reasons.append(f"EMA{fast} is above EMA{slow} — the trend is up.")
     elif trend_down:
-        reasons.append(f"EMA{fast} EMA{slow} ke neeche hai — trend neeche hai.")
+        reasons.append(f"EMA{fast} is below EMA{slow} — the trend is down.")
     else:
-        reasons.append("EMA fast aur slow barabar hain — trend saaf nahi hai.")
+        reasons.append("Fast and slow EMA are equal — the trend is unclear.")
 
     above_vwap = price > vwap_value
     below_vwap = price < vwap_value
     if above_vwap:
-        reasons.append("Price VWAP ke upar hai — kharidne wale aage hain.")
+        reasons.append("Price is above VWAP — buyers are ahead.")
     elif below_vwap:
-        reasons.append("Price VWAP ke neeche hai — bechne wale aage hain.")
+        reasons.append("Price is below VWAP — sellers are ahead.")
     else:
-        reasons.append("Price VWAP par hi hai — koi side saaf nahi hai.")
+        reasons.append("Price is exactly at VWAP — neither side is clear.")
 
-    reasons.append(f"RSI {rsi_value:.1f} hai"
-                   + (" — overbought, bahut tez chadh chuka hai."
+    reasons.append(f"RSI is {rsi_value:.1f}"
+                   + (" — overbought; it has risen too fast."
                       if rsi_value >= 70 else
-                      " — oversold, bahut gir chuka hai."
-                      if rsi_value <= 30 else " — beech me hai, theek hai."))
+                      " — oversold; it has fallen too far."
+                      if rsi_value <= 30 else " — in the middle range, which is fine."))
 
     if trend_up and above_vwap and rsi_value < 70:
         signal = "LONG"
-        reasons.append("Teeno baatein upar ki taraf hain — paper LONG soch "
-                       "sakte ho, stop-loss pehle tay karke. Guarantee "
-                       "koi nahi hai.")
+        reasons.append("All three factors point up — a paper LONG could be considered, "
+                       "with a stop-loss decided first. There is no "
+                       "guarantee.")
     elif trend_down and below_vwap and rsi_value > 30:
         signal = "SHORT"
-        reasons.append("Teeno baatein neeche ki taraf hain — paper SHORT "
-                       "soch sakte ho, stop-loss pehle tay karke. "
-                       "Guarantee koi nahi hai.")
+        reasons.append("All three factors point down — a paper SHORT could be considered, "
+                       "with a stop-loss decided first. "
+                       "There is no guarantee.")
     else:
         signal = "HOLD"
         if trend_up and above_vwap and rsi_value >= 70:
-            reasons.append("Trend upar hai par RSI overbought hai — abhi "
-                           "ghusna risky hai, HOLD rakho.")
+            reasons.append("The trend is up but RSI is overbought — entering "
+                           "now is risky; stay on HOLD.")
         elif trend_down and below_vwap and rsi_value <= 30:
-            reasons.append("Trend neeche hai par RSI oversold hai — abhi "
-                           "SHORT risky hai, HOLD rakho.")
+            reasons.append("The trend is down but RSI is oversold — a SHORT "
+                           "now is risky; stay on HOLD.")
         else:
-            reasons.append("Signals mile-jule hain — saaf mauka nahi hai, "
-                           "HOLD rakho. Har candle par trade zaroori nahi.")
+            reasons.append("Signals are mixed — there is no clear opportunity; "
+                           "stay on HOLD. Trading every candle is not necessary.")
     return {"signal": signal, "reasons": reasons, "ema_fast": ema_fast,
             "ema_slow": ema_slow, "rsi": rsi_value, "vwap": vwap_value,
             "price": price}
@@ -386,7 +387,7 @@ def scalping_signal(candles, fast=9, slow=21, rsi_period=14):
 # ------------------------------------------------------------------- helpers
 
 def _fmt_inr(amount):
-    """Rs Indian grouping me: 100000 -> 'Rs 1,00,000.00'."""
+    """Rs with Indian digit grouping: 100000 -> 'Rs 1,00,000.00'."""
     sign = "-" if amount < 0 else ""
     whole, _, frac = f"{abs(amount):.2f}".partition(".")
     if len(whole) > 3:
@@ -421,23 +422,23 @@ def _resolve_rate(env, usd_inr):
             rate = float(raw) if raw is not None else DEFAULT_USDINR
         except (TypeError, ValueError) as exc:
             raise TradeError(
-                f"USDINR rate '{raw}' samajh nahi aaya — env me sahi "
-                "number rakho, jaise BLANC_USDINR=83.") from exc
+                f"USDINR rate '{raw}' could not be understood — set a valid "
+                "number in env, e.g. BLANC_USDINR=83.") from exc
     if rate <= 0:
-        raise TradeError("USDINR rate zero ya negative nahi ho sakta.")
+        raise TradeError("USDINR rate cannot be zero or negative.")
     return rate
 
 
 # -------------------------------------------------------------- paper trader
 
 class PaperTrader:
-    """Aureluis Trade paper portfolio. Nakli paisa, asli hisaab.
+    """Aureluis Trade paper portfolio. Fictional money, real accounting.
 
-    db_path: SQLite file (MemoryStore wali hi file chalegi — tables alag
-             hain, takraav nahi hoga).
-    env:     dict jaise blanc.load_env() deta hai; BLANC_USDINR yahi se
-             aata hai. Broker key dikhi to constructor hi ruk jayega.
-    transport: callable(url) -> parsed JSON, tests ke liye fake.
+    db_path: SQLite file (the MemoryStore file works too — the tables
+             are separate, so there is no clash).
+    env:     dict as returned by blanc.load_env(); BLANC_USDINR comes
+             from here. If a broker key is present, the constructor stops.
+    transport: callable(url) -> parsed JSON; a fake for tests.
     """
 
     def __init__(self, db_path, env=None, transport=None, usd_inr=None,
@@ -459,8 +460,8 @@ class PaperTrader:
                 amount_inr REAL, realized_pnl_inr REAL DEFAULT 0);
             """
         )
-        # Cash = 'INR' row. Pehli baar hi nakli Rs 1,00,000 padta hai;
-        # dobara khulne par purana balance hi rehta hai, reset nahi hota.
+        # Cash = the 'INR' row. The fictional Rs 1,00,000 is added only
+        # the first time; reopening keeps the old balance, never resets.
         self.conn.execute(
             "INSERT OR IGNORE INTO paper_portfolio(coin, qty, avg_price_inr)"
             " VALUES('INR', ?, 1)", (self.start_cash_inr,))
@@ -472,7 +473,7 @@ class PaperTrader:
     def _now(self):
         return datetime.now().isoformat(timespec="seconds")
 
-    # -- andar ke hisaab (numeric, galti par TradeError) -------------------
+    # -- internal calculations (numeric; TradeError on failure) ----------
 
     def _cash(self):
         row = self.conn.execute(
@@ -489,37 +490,37 @@ class PaperTrader:
         if price_usd is not None:
             price = float(price_usd)
             if price <= 0:
-                raise TradeError("Price zero ya negative nahi ho sakta.")
+                raise TradeError("Price cannot be zero or negative.")
             return price
         return fetch_ticker(coin, transport=self.transport)["last"]
 
     def paper_buy(self, coin, amount_inr, price_usd=None):
-        """amount_inr cash se katega (0.1% fee samet), coin milega.
+        """amount_inr is deducted from cash (including the 0.1% fee) for coins.
 
-        price_usd None ho to Kraken se live price aata hai.
-        Return dict: coin, qty, price_usd, price_inr, fee_inr, amount_inr,
+        If price_usd is None, the live Kraken price is used.
+        Returns a dict: coin, qty, price_usd, price_inr, fee_inr, amount_inr,
         cash_left_inr.
         """
         coin = normalize_coin(coin)
         try:
             amount = float(amount_inr)
         except (TypeError, ValueError) as exc:
-            raise TradeError(f"Amount '{amount_inr}' number nahi hai — "
-                             "Rs me amount likho, jaise 10000.") from exc
+            raise TradeError(f"Amount '{amount_inr}' is not a number — "
+                             "enter the amount in Rs, e.g. 10000.") from exc
         if amount <= 0:
-            raise TradeError("Buy amount zero se zyada hona chahiye.")
+            raise TradeError("Buy amount must be greater than zero.")
         cash = self._cash()
         if amount > cash:
             raise TradeError(
-                f"Paper cash kam hai — paas {_fmt_inr(cash)} hai, "
-                f"{_fmt_inr(amount)} ka buy nahi ho sakta. Amount kam karo.")
+                f"Not enough paper cash — you have {_fmt_inr(cash)}, "
+                f"so a {_fmt_inr(amount)} buy is not possible. Reduce the amount.")
         price_usd = self._live_price_usd(coin, price_usd)
         price_inr = price_usd * self.usd_inr
         fee = amount * FEE_RATE
         qty = (amount - fee) / price_inr
         old_qty, old_avg = self._holding(coin)
         new_qty = old_qty + qty
-        # Cost basis fee samet hai, isliye avg = break-even price.
+        # Cost basis includes the fee, so avg = break-even price.
         new_avg = (old_qty * old_avg + amount) / new_qty
         self.conn.execute(
             "UPDATE paper_portfolio SET qty=? WHERE coin='INR'",
@@ -540,16 +541,16 @@ class PaperTrader:
                 "cash_left_inr": cash - amount}
 
     def paper_sell(self, coin, qty_or_all, price_usd=None):
-        """qty coin becho ('all'/'sab' = poora holding), 0.1% fee katega.
+        """Sell qty coins ('all', plus Hindi aliases, = the full holding); 0.1% fee applies.
 
-        Return dict: coin, qty, price_usd, price_inr, fee_inr,
+        Returns a dict: coin, qty, price_usd, price_inr, fee_inr,
         proceeds_inr, realized_pnl_inr, cash_left_inr.
         """
         coin = normalize_coin(coin)
         held_qty, avg_price = self._holding(coin)
         if held_qty <= 0:
-            raise TradeError(f"Paas {coin} hai hi nahi — bechne ko kuch "
-                             "nahi hai. Pehle paper buy karo.")
+            raise TradeError(f"You do not hold any {coin} — there is nothing "
+                             "to sell. Do a paper buy first.")
         if isinstance(qty_or_all, str) and qty_or_all.strip().lower() in (
                 "all", "sab", "poora", "pura", "full"):
             qty = held_qty
@@ -558,14 +559,14 @@ class PaperTrader:
                 qty = float(qty_or_all)
             except (TypeError, ValueError) as exc:
                 raise TradeError(
-                    f"Qty '{qty_or_all}' samajh nahi aayi — number likho "
-                    "ya 'all' likho poora bechne ke liye.") from exc
+                    f"Qty '{qty_or_all}' could not be understood — enter a number "
+                    "or 'all' to sell the full holding.") from exc
         if qty <= 0:
-            raise TradeError("Sell qty zero se zyada honi chahiye.")
+            raise TradeError("Sell qty must be greater than zero.")
         if qty > held_qty:
             raise TradeError(
-                f"Itna {coin} paas nahi hai — holding {_fmt_qty(held_qty)} "
-                f"{coin} hai, {_fmt_qty(qty)} bech nahi sakte.")
+                f"You do not hold that much {coin} — holding is {_fmt_qty(held_qty)} "
+                f"{coin}; you cannot sell {_fmt_qty(qty)}.")
         price_usd = self._live_price_usd(coin, price_usd)
         price_inr = price_usd * self.usd_inr
         gross = qty * price_inr
@@ -598,10 +599,10 @@ class PaperTrader:
                 "cash_left_inr": cash + proceeds, "qty_left": left_qty}
 
     def portfolio_report(self, prices_usd=None):
-        """Poora hisaab dict me. prices_usd = {coin: USD price} ya None
-        (None ho to har holding ka live Kraken price aata hai).
+        """Full accounting as a dict. prices_usd = {coin: USD price} or None
+        (if None, each holding uses the live Kraken price).
 
-        Return: cash_inr, holdings[{coin, qty, avg_price_inr,
+        Returns: cash_inr, holdings[{coin, qty, avg_price_inr,
         price_inr, value_inr, unrealized_pnl_inr}], holdings_value_inr,
         unrealized_pnl_inr, realized_pnl_inr, total_value_inr,
         total_pnl_inr, start_cash_inr, usd_inr.
@@ -614,8 +615,8 @@ class PaperTrader:
             if prices_usd is not None:
                 if coin not in prices_usd:
                     raise TradeError(
-                        f"{coin} ka price nahi mila — report ke liye har "
-                        "holding ka price chahiye.")
+                        f"No price for {coin} — the report needs a price "
+                        "for every holding.")
                 price_usd = float(prices_usd[coin])
             else:
                 price_usd = fetch_ticker(
@@ -647,7 +648,7 @@ class PaperTrader:
         }
 
     def trade_history(self, limit=20):
-        """Numeric history list, naye trade pehle."""
+        """Numeric history list, newest trades first."""
         rows = self.conn.execute(
             "SELECT id, ts, side, coin, qty, price_usd, price_inr, fee_inr,"
             " amount_inr, realized_pnl_inr FROM paper_trades"
@@ -656,25 +657,25 @@ class PaperTrader:
                 "fee_inr", "amount_inr", "realized_pnl_inr")
         return [dict(zip(keys, row)) for row in rows]
 
-    # -- tool-friendly Hinglish strings (parent inhe tool banayega) --------
-    # Galti par bhi string hi lautti hai, exception nahi — tool crash nahi
-    # hoga, user ko wajah Hinglish me mil jayegi.
+    # -- tool-friendly English strings (the parent turns these into tools) -
+    # Errors also return a string, not an exception — the tool does not
+    # crash, and the user gets the reason in English.
 
     def price(self, coin):
-        """trade_price tool: live price USD + approx Rs me."""
+        """trade_price tool: live price in USD plus approx Rs."""
         try:
             coin = normalize_coin(coin)
             tick = fetch_ticker(coin, transport=self.transport)
         except TradeError as exc:
             return str(exc)
-        return (f"{coin} ka live price ${tick['last']:,.2f} hai "
+        return (f"{coin} live price is ${tick['last']:,.2f} "
                 f"(approx {_fmt_inr(tick['last'] * self.usd_inr)}, "
                 f"rate 1 USD = Rs {self.usd_inr:g} approx). "
-                f"24 ghante high ${tick['high']:,.2f}, "
+                f"24-hour high ${tick['high']:,.2f}, "
                 f"low ${tick['low']:,.2f}.")
 
     def signal(self, coin, interval=5):
-        """trade_signal tool: 5-minute candles par scalping analysis."""
+        """trade_signal tool: scalping analysis on 5-minute candles."""
         try:
             coin = normalize_coin(coin)
             candles = fetch_ohlc(coin, interval=interval,
@@ -692,74 +693,74 @@ class PaperTrader:
                             f"VWAP ${result['vwap']:,.2f}"
                             if result["ema_fast"] is not None else ""))
         lines += ["- " + reason for reason in result["reasons"]]
-        lines.append("Ye sirf analysis hai — auto trade nahi hoga, aur "
-                     "signal ki koi guarantee nahi hoti.")
+        lines.append("This is analysis only — no auto-trading, and "
+                     "the signal comes with no guarantee.")
         return "\n".join(lines)
 
     def buy(self, coin, amount):
-        """paper_buy tool: amount = Rs me kitne ka kharidna hai (fee samet)."""
+        """paper_buy tool: amount = how much to buy in Rs (including fee)."""
         try:
             r = self.paper_buy(coin, amount)
         except TradeError as exc:
             return str(exc)
-        return (f"Paper BUY ho gaya: {_fmt_qty(r['qty'])} {r['coin']} "
-                f"${r['price_usd']:,.2f} par (approx "
+        return (f"Paper BUY complete: {_fmt_qty(r['qty'])} {r['coin']} "
+                f"at ${r['price_usd']:,.2f} (approx "
                 f"{_fmt_inr(r['price_inr'])} per coin, rate 1 USD = "
-                f"Rs {self.usd_inr:g} approx). Kul {_fmt_inr(r['amount_inr'])}"
-                f" kata, usme fee {_fmt_inr(r['fee_inr'])}. "
-                f"Paper cash bacha {_fmt_inr(r['cash_left_inr'])}. "
-                "Ye nakli paisa hai, asli trade nahi hua.")
+                f"Rs {self.usd_inr:g} approx). Total {_fmt_inr(r['amount_inr'])}"
+                f" deducted, including a fee of {_fmt_inr(r['fee_inr'])}. "
+                f"Paper cash remaining: {_fmt_inr(r['cash_left_inr'])}. "
+                "This is fictional money; no real trade happened.")
 
     def sell(self, coin, qty_or_all):
-        """paper_sell tool: qty number ya 'all' poora bechne ke liye."""
+        """paper_sell tool: qty as a number, or 'all' to sell the full holding."""
         try:
             r = self.paper_sell(coin, qty_or_all)
         except TradeError as exc:
             return str(exc)
         pnl = r["realized_pnl_inr"]
-        return (f"Paper SELL ho gaya: {_fmt_qty(r['qty'])} {r['coin']} "
-                f"${r['price_usd']:,.2f} par. Fee {_fmt_inr(r['fee_inr'])} "
-                f"kat kar {_fmt_inr(r['proceeds_inr'])} cash me aaya. "
-                f"Is trade ka {'profit' if pnl >= 0 else 'loss'} "
-                f"{_fmt_inr(abs(pnl))}. Paper cash ab "
+        return (f"Paper SELL complete: {_fmt_qty(r['qty'])} {r['coin']} "
+                f"at ${r['price_usd']:,.2f}. After a fee of {_fmt_inr(r['fee_inr'])}, "
+                f"{_fmt_inr(r['proceeds_inr'])} was added to cash. "
+                f"This trade's {'profit' if pnl >= 0 else 'loss'}: "
+                f"{_fmt_inr(abs(pnl))}. Paper cash now: "
                 f"{_fmt_inr(r['cash_left_inr'])}. "
-                "Ye nakli paisa hai, asli trade nahi hua.")
+                "This is fictional money; no real trade happened.")
 
     def report(self):
-        """paper_report tool: poora portfolio Hinglish me."""
+        """paper_report tool: the full portfolio in English."""
         try:
             r = self.portfolio_report()
         except TradeError as exc:
             return str(exc)
-        lines = ["Paper portfolio (nakli paisa, practice ke liye):",
+        lines = ["Paper portfolio (fictional money, for practice):",
                  f"Cash: {_fmt_inr(r['cash_inr'])}"]
         if r["holdings"]:
             for h in r["holdings"]:
                 lines.append(
-                    f"{h['coin']}: {_fmt_qty(h['qty'])} coin, avg kharid "
-                    f"{_fmt_inr(h['avg_price_inr'])} (fee samet), abhi "
+                    f"{h['coin']}: {_fmt_qty(h['qty'])} coin, avg buy "
+                    f"{_fmt_inr(h['avg_price_inr'])} (including fee), now "
                     f"{_fmt_inr(h['price_inr'])}, value "
                     f"{_fmt_inr(h['value_inr'])}, unrealized P&L "
                     f"{_fmt_inr(h['unrealized_pnl_inr'])}")
         else:
-            lines.append("Holding: koi coin nahi hai abhi.")
-        lines.append(f"Kul value: {_fmt_inr(r['total_value_inr'])} "
-                     f"(shuru {_fmt_inr(r['start_cash_inr'])} tha)")
-        lines.append(f"Realized P&L (bech kar pakka): "
+            lines.append("Holdings: no coins at the moment.")
+        lines.append(f"Total value: {_fmt_inr(r['total_value_inr'])} "
+                     f"(started with {_fmt_inr(r['start_cash_inr'])})")
+        lines.append(f"Realized P&L (locked in by selling): "
                      f"{_fmt_inr(r['realized_pnl_inr'])}")
-        lines.append(f"Unrealized P&L (abhi kagaz par): "
+        lines.append(f"Unrealized P&L (on paper for now): "
                      f"{_fmt_inr(r['unrealized_pnl_inr'])}")
-        lines.append(f"Kul P&L fees kat kar: {_fmt_inr(r['total_pnl_inr'])}")
+        lines.append(f"Total P&L after fees: {_fmt_inr(r['total_pnl_inr'])}")
         lines.append(f"Note: USD->Rs rate 1 USD = Rs {self.usd_inr:g} "
-                     "approx fixed hai, asli market rate nahi.")
+                     "is a fixed approximation, not the real market rate.")
         return "\n".join(lines)
 
     def history(self, limit=10):
-        """Paper trades ki list Hinglish me, naye pehle."""
+        """List of paper trades in English, newest first."""
         trades = self.trade_history(limit)
         if not trades:
-            return "Abhi koi paper trade nahi hua hai."
-        lines = [f"Aakhri {len(trades)} paper trade:"]
+            return "No paper trades yet."
+        lines = [f"Last {len(trades)} paper trade(s):"]
         for t in trades:
             line = (f"{t['ts']} {t['side']} {_fmt_qty(t['qty'])} {t['coin']}"
                     f" @ ${t['price_usd']:,.2f}, fee "

@@ -1,8 +1,9 @@
 """Blanc connectors - Gmail, GitHub, Calendar, Drive, Docs, X.
 
-Stdlib only. Saari keys sirf env dict se aati hain (parent .env se padh ke deta hai),
-kabhi hardcode nahi. Bhejne/publish karne wale kaam approval gate se guzarte hain.
-User-facing strings Roman Hinglish me hain. Koi method raise nahi karta.
+Standard library only. All keys come only from the env dict (the parent
+reads them from .env); never hardcode them. Sending/publishing actions
+go through the approval gate. User-facing strings are in English, and
+no method raises.
 """
 
 import base64
@@ -22,7 +23,7 @@ from pathlib import Path
 
 try:
     from zoneinfo import ZoneInfo
-except Exception:  # bahut purana Python - TZID wale event local time mane jayenge
+except Exception:  # very old Python - TZID events will be treated as local time
     ZoneInfo = None
 
 
@@ -32,7 +33,7 @@ def _env_value(env, key):
 
 
 def _approved(gate, description):
-    """Gate na ho to approval nahi mana jayega - sensitive kaam rukega."""
+    """Without a gate, approval is not assumed - sensitive actions stop."""
     if gate is None:
         return False
     try:
@@ -42,7 +43,7 @@ def _approved(gate, description):
 
 
 def _urllib_json_transport(url, method, headers, data):
-    """Default transport: JSON request bhej ke JSON dict wapas."""
+    """Default transport: send a JSON request and return the JSON dict."""
     body = None
     final_headers = dict(headers or {})
     if data is not None:
@@ -56,7 +57,7 @@ def _urllib_json_transport(url, method, headers, data):
 
 # ---------------------------------------------------------------- Gmail
 class GmailConnector:
-    """Gmail IMAP se padhna, SMTP se bhejna (App Password chahiye)."""
+    """Read Gmail via IMAP, send via SMTP (App Password required)."""
 
     def __init__(self, env, gate, imap_factory=None, smtp_factory=None):
         self.env = env or {}
@@ -69,17 +70,17 @@ class GmailConnector:
 
     def _setup_message(self):
         return (
-            "Gmail setup nahi hai, Lavish. .env file me ye do cheezein chahiye:\n"
-            "  GMAIL_ADDRESS=tumhara@gmail.com\n"
+            "Gmail is not set up yet. The .env file needs these two entries:\n"
+            "  GMAIL_ADDRESS=your@gmail.com\n"
             "  GMAIL_APP_PASSWORD=xxxx xxxx xxxx xxxx\n"
-            "App Password normal password nahi hota - Google Account me 2-Step Verification "
-            "on karke App Passwords se banta hai. CONNECTORS.md me pura step-by-step hai."
+            "An App Password is not your normal password - enable 2-Step Verification "
+            "on your Google Account and create one under App Passwords. Full step-by-step instructions are in CONNECTORS.md."
         )
 
     def status(self):
         address, password = self._credentials()
         if address and password:
-            return f"Gmail taiyaar hai: {address} (padhna IMAP se, bhejna approval ke baad SMTP se)."
+            return f"Gmail is ready: {address} (reading via IMAP, sending via SMTP after approval)."
         return self._setup_message()
 
     def search_mail(self, query, limit=5):
@@ -104,10 +105,10 @@ class GmailConnector:
                 criteria = "ALL"
             _typ, data = mail.search(None, criteria)
             ids = data[0].split() if data and data[0] else []
-            ids = ids[-limit:][::-1]  # sabse naye pehle
+            ids = ids[-limit:][::-1]  # newest first
             if not ids:
-                return f"'{query}' ke liye koi mail nahi mila, Lavish."
-            lines = [f"'{query}' ke sabse naye {len(ids)} mail:" if query else f"Sabse naye {len(ids)} mail:"]
+                return f"No mail found for '{query}'."
+            lines = [f"{len(ids)} newest mail(s) for '{query}':" if query else f"{len(ids)} newest mail(s):"]
             for msg_id in ids:
                 _typ, fetched = mail.fetch(
                     msg_id, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
@@ -120,13 +121,13 @@ class GmailConnector:
                 message = email.message_from_bytes(header_bytes)
                 lines.append(
                     f"\nFrom: {message.get('From', '(unknown)')}\n"
-                    f"Subject: {message.get('Subject', '(bina subject)')}\n"
+                    f"Subject: {message.get('Subject', '(no subject)')}\n"
                     f"Date: {message.get('Date', '(unknown)')}"
                 )
             return "\n".join(lines)
         except Exception as exc:
             return (
-                f"Gmail se mail padh nahi paya, Lavish. App Password aur internet check karo. "
+                f"Could not read mail from Gmail. Check the App Password and your internet connection. "
                 f"(error: {exc})"
             )
         finally:
@@ -142,9 +143,9 @@ class GmailConnector:
             return self._setup_message()
         to = (to or "").strip()
         if not to or "@" not in to:
-            return "Sahi email address do, Lavish - kisko bhejna hai ye saaf nahi hai."
-        if not _approved(self.gate, f"Gmail se mail bhejna hai: {to} | Subject: {subject}"):
-            return "Mail nahi bheja gaya, Lavish - approval nahi mila."
+            return "Please provide a valid email address - it is not clear who to send to."
+        if not _approved(self.gate, f"Send mail via Gmail: {to} | Subject: {subject}"):
+            return "The mail was not sent - approval was not granted."
         message = EmailMessage()
         message["From"] = address
         message["To"] = to
@@ -162,9 +163,9 @@ class GmailConnector:
                 server.send_message(message)
             else:
                 server.sendmail(address, [to], message.as_string())
-            return f"Mail bhej diya gaya, Lavish: {to} (Subject: {subject})"
+            return f"Mail sent: {to} (Subject: {subject})"
         except Exception as exc:
-            return f"Mail bhej nahi paya, Lavish. App Password aur internet check karo. (error: {exc})"
+            return f"Could not send the mail. Check the App Password and your internet connection. (error: {exc})"
         finally:
             if server is not None:
                 try:
@@ -175,7 +176,7 @@ class GmailConnector:
 
 # ---------------------------------------------------------------- GitHub
 class GitHubConnector:
-    """GitHub REST API - profile, repos, PRs padhna; issue banana approval ke baad."""
+    """GitHub REST API - read profile, repos, and PRs; create issues after approval."""
 
     API_BASE = "https://api.github.com"
 
@@ -186,11 +187,11 @@ class GitHubConnector:
 
     def _setup_message(self):
         return (
-            "GitHub setup nahi hai, Lavish. .env file me ye chahiye:\n"
+            "GitHub is not set up yet. The .env file needs:\n"
             "  GITHUB_TOKEN=ghp_...\n"
-            "  GITHUB_USERNAME=tumhara-username\n"
-            "Token github.com > Settings > Developer settings > Personal access tokens se banta hai. "
-            "CONNECTORS.md me pura step-by-step hai."
+            "  GITHUB_USERNAME=your-username\n"
+            "Create the token at github.com > Settings > Developer settings > Personal access tokens. "
+            "Full step-by-step instructions are in CONNECTORS.md."
         )
 
     def _headers(self):
@@ -205,8 +206,8 @@ class GitHubConnector:
 
     def status(self):
         if _env_value(self.env, "GITHUB_TOKEN"):
-            username = _env_value(self.env, "GITHUB_USERNAME") or "(username .env me nahi hai)"
-            return f"GitHub taiyaar hai: {username}. Issue banana approval ke baad hoga."
+            username = _env_value(self.env, "GITHUB_USERNAME") or "(username not set in .env)"
+            return f"GitHub is ready: {username}. Creating an issue requires approval."
         return self._setup_message()
 
     def profile(self):
@@ -215,9 +216,9 @@ class GitHubConnector:
         try:
             data = self._call("GET", "/user")
         except Exception as exc:
-            return f"GitHub profile la nahi paya, Lavish. Token check karo. (error: {exc})"
+            return f"Could not fetch the GitHub profile. Check the token. (error: {exc})"
         if not isinstance(data, dict) or not data.get("login"):
-            return f"GitHub se ajeeb jawab aaya, Lavish: {data}"
+            return f"Unexpected response from GitHub: {data}"
         return (
             f"GitHub profile: {data.get('login')}"
             + (f" ({data['name']})" if data.get("name") else "")
@@ -237,10 +238,10 @@ class GitHubConnector:
         try:
             data = self._call("GET", f"/user/repos?per_page={limit}&sort=updated")
         except Exception as exc:
-            return f"GitHub repos la nahi paya, Lavish. Token check karo. (error: {exc})"
+            return f"Could not fetch GitHub repos. Check the token. (error: {exc})"
         if not isinstance(data, list) or not data:
-            return "Koi repo nahi mila, Lavish."
-        lines = [f"Tumhare {len(data)} repo (haale me updated pehle):"]
+            return "No repos found."
+        lines = [f"Your {len(data)} repo(s) (recently updated first):"]
         for repo in data[:limit]:
             if not isinstance(repo, dict):
                 continue
@@ -257,14 +258,14 @@ class GitHubConnector:
             return self._setup_message()
         repo = (repo or "").strip().strip("/")
         if "/" not in repo:
-            return "Repo 'owner/name' format me do, Lavish. Jaise: MrVempiree/Aureluis-Ai"
+            return "Provide the repo in 'owner/name' format, e.g. MrVempiree/Aureluis-Ai"
         try:
             data = self._call("GET", f"/repos/{repo}/pulls?state=open&per_page=20")
         except Exception as exc:
-            return f"{repo} ke PR la nahi paya, Lavish. (error: {exc})"
+            return f"Could not fetch PRs for {repo}. (error: {exc})"
         if not isinstance(data, list) or not data:
-            return f"{repo} me koi open PR nahi hai, Lavish."
-        lines = [f"{repo} ke open PR ({len(data)}):"]
+            return f"There are no open PRs in {repo}."
+        lines = [f"Open PRs in {repo} ({len(data)}):"]
         for pr in data:
             if not isinstance(pr, dict):
                 continue
@@ -277,16 +278,16 @@ class GitHubConnector:
             return self._setup_message()
         repo = (repo or "").strip().strip("/")
         if "/" not in repo:
-            return "Repo 'owner/name' format me do, Lavish. Jaise: MrVempiree/Aureluis-Ai"
-        if not _approved(self.gate, f"GitHub issue banana hai: {repo} | Title: {title}"):
-            return "Issue nahi banaya gaya, Lavish - approval nahi mila."
+            return "Provide the repo in 'owner/name' format, e.g. MrVempiree/Aureluis-Ai"
+        if not _approved(self.gate, f"Create a GitHub issue: {repo} | Title: {title}"):
+            return "The issue was not created - approval was not granted."
         try:
             data = self._call("POST", f"/repos/{repo}/issues", {"title": title, "body": body})
         except Exception as exc:
-            return f"Issue ban nahi paya, Lavish. (error: {exc})"
+            return f"Could not create the issue. (error: {exc})"
         if isinstance(data, dict) and data.get("html_url"):
-            return f"Issue ban gaya, Lavish: #{data.get('number', '?')} {data['html_url']}"
-        return f"GitHub se ajeeb jawab aaya, Lavish: {data}"
+            return f"Issue created: #{data.get('number', '?')} {data['html_url']}"
+        return f"Unexpected response from GitHub: {data}"
 
 
 # ---------------------------------------------------------------- Calendar (ICS)
@@ -302,17 +303,17 @@ def _unescape_ics(value):
 
 
 def parse_ics(text):
-    """ICS calendar text se events nikalo. Line folding aur TZID dono handle hote hain.
+    """Extract events from ICS calendar text. Line folding and TZID are both handled.
 
     Wapas: list of dicts {summary, start, end, location, description,
     rrule, exdates, start_tzid}
-    start/end raw ICS value hote hain, jaise 20261219T140000 ya 20261219T083000Z.
-    rrule raw RRULE value hai (jaise 'FREQ=WEEKLY;COUNT=4'), exdates raw
-    EXDATE values ki list hai.
+    start/end are raw ICS values, e.g. 20261219T140000 or 20261219T083000Z.
+    rrule is the raw RRULE value (e.g. 'FREQ=WEEKLY;COUNT=4'); exdates is
+    a list of raw EXDATE values.
     """
     if not text:
         return []
-    # Line folding: space/tab se shuru hone wali line pichli line ka hissa hai.
+    # Line folding: a line starting with a space/tab continues the previous line.
     unfolded = []
     for raw_line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if raw_line[:1] in (" ", "\t") and unfolded:
@@ -357,7 +358,7 @@ def parse_ics(text):
         elif name == "DESCRIPTION":
             current["description"] = value
         elif name == "RRULE":
-            current["rrule"] = raw_value  # ';' separator hai, unescape nahi karna
+            current["rrule"] = raw_value  # ';' is a separator; do not unescape
         elif name == "EXDATE":
             current["exdates"].extend(
                 item.strip() for item in raw_value.split(",") if item.strip()
@@ -376,7 +377,7 @@ def _escape_ics(value):
 
 
 def _ics_datetime(value):
-    """datetime ya '2026-12-19 14:00' / '20261219T140000' ko ICS format me badlo."""
+    """Convert a datetime or '2026-12-19 14:00' / '20261219T140000' to ICS format."""
     if isinstance(value, datetime):
         return value.strftime("%Y%m%dT%H%M%S")
     text = str(value or "").strip()
@@ -385,15 +386,15 @@ def _ics_datetime(value):
             return datetime.strptime(text, fmt).strftime("%Y%m%dT%H%M%S")
         except ValueError:
             continue
-    return text  # pehle se ICS format me hoga, waise hi rehne do
+    return text  # probably already in ICS format; leave it as is
 
 
 def _parse_ics_datetime(value, tzid=""):
-    """Raw ICS date/datetime ko aware datetime banao.
+    """Convert a raw ICS date/datetime to an aware datetime.
 
-    Wapas: (datetime, all_day) ya parse na ho to (None, False).
-    'Z' wala UTC, TZID wala us timezone me (zoneinfo na mile to local),
-    bina timezone wala local time mana jata hai. Sirf date wala all-day hai.
+    Returns (datetime, all_day), or (None, False) if it cannot be parsed.
+    A 'Z' suffix means UTC; TZID means that timezone (local if zoneinfo is
+    unavailable); no timezone means local time. A date alone is all-day.
     """
     text = str(value or "").strip()
     if not text:
@@ -420,12 +421,12 @@ def _parse_ics_datetime(value, tzid=""):
         try:
             return parsed.replace(tzinfo=ZoneInfo(tzid)), all_day
         except Exception:
-            pass  # Windows par tzdata na ho to local time maan lo
-    return parsed.astimezone(), all_day  # naive ko local time samjho
+            pass  # if tzdata is missing on Windows, assume local time
+    return parsed.astimezone(), all_day  # treat naive datetimes as local time
 
 
 def _format_ics_datetime(moment, original, all_day):
-    """Occurrence ko original DTSTART wale style me wapas likho."""
+    """Write an occurrence back in the style of the original DTSTART."""
     if all_day:
         return moment.strftime("%Y%m%d")
     if str(original or "").strip().endswith(("Z", "z")):
@@ -434,7 +435,7 @@ def _format_ics_datetime(moment, original, all_day):
 
 
 def _parse_rrule(value):
-    """'FREQ=WEEKLY;INTERVAL=2;COUNT=4' ko dict me badlo. Galat hisse ignore."""
+    """Convert 'FREQ=WEEKLY;INTERVAL=2;COUNT=4' to a dict. Invalid parts are ignored."""
     rule = {"freq": "", "interval": 1, "count": None, "until": ""}
     for piece in str(value or "").split(";"):
         if "=" not in piece:
@@ -459,7 +460,7 @@ def _parse_rrule(value):
 
 
 def _monthly_occurrence(base, months_ahead):
-    """Base date se months_ahead mahine aage wahi din; din na ho (31 Feb) to None."""
+    """Same day months_ahead months after the base date; None if that day does not exist (31 Feb)."""
     month_index = (base.year * 12 + base.month - 1) + months_ahead
     year, month = divmod(month_index, 12)
     month += 1
@@ -470,13 +471,13 @@ def _monthly_occurrence(base, months_ahead):
 
 
 def _expand_event(event, now, horizon):
-    """Ek event ke aane wale instances: [(start_dt, event_copy), ...].
+    """Upcoming instances of an event: [(start_dt, event_copy), ...].
 
-    Purane instances hat jate hain (chal raha event rehta hai). RRULE
-    FREQ=DAILY/WEEKLY/MONTHLY + INTERVAL/COUNT/UNTIL expand hota hai,
-    horizon (aam taur par now + 90 din) se aage nahi. EXDATE wale
-    instances bhi hat jate hain. Start parse na ho to event ek baar,
-    sabse aakhir me aata hai (purana hai ye sabit nahi hota).
+    Past instances are dropped (an event in progress is kept). RRULE
+    FREQ=DAILY/WEEKLY/MONTHLY with INTERVAL/COUNT/UNTIL is expanded, but
+    not beyond the horizon (usually now + 90 days). EXDATE instances are
+    also dropped. If the start cannot be parsed, the event appears once,
+    at the very end (it cannot be proven to be in the past).
     """
     start_dt, all_day = _parse_ics_datetime(event.get("start"), event.get("start_tzid", ""))
     if start_dt is None:
@@ -497,7 +498,7 @@ def _expand_event(event, now, horizon):
             return False
         if moment >= now:
             return True
-        return duration is not None and moment + duration > now  # chal raha hai
+        return duration is not None and moment + duration > now  # currently in progress
 
     def instance(moment):
         copy = dict(event)
@@ -508,14 +509,14 @@ def _expand_event(event, now, horizon):
 
     rule = _parse_rrule(event.get("rrule"))
     if rule["freq"] not in ("DAILY", "WEEKLY", "MONTHLY"):
-        # Bina repeat wala door ka event bhi dikhega - horizon sirf repeat par hai.
+        # A distant non-recurring event still shows - the horizon applies only to repeats.
         return [instance(start_dt)] if keep(start_dt, check_horizon=False) else []
 
     until_dt, until_all_day = _parse_ics_datetime(rule["until"], event.get("start_tzid", ""))
     instances = []
     generated = 0
     step = 0
-    while step < 20000:  # safety cap - roz wala event bhi 50+ saal tak nahi ghumega
+    while step < 20000:  # safety cap - even a daily event will not loop for 50+ years
         if rule["freq"] == "DAILY":
             moment = start_dt + timedelta(days=step * rule["interval"])
         elif rule["freq"] == "WEEKLY":
@@ -524,7 +525,7 @@ def _expand_event(event, now, horizon):
             moment = _monthly_occurrence(start_dt, step * rule["interval"])
         step += 1
         if moment is None:
-            continue  # 31 Feb jaisi date - RFC ke hisab se ginti me nahi aati
+            continue  # a date like 31 Feb - per RFC it does not count
         if until_dt is not None:
             if until_all_day:
                 if moment.date() > until_dt.date():
@@ -532,7 +533,7 @@ def _expand_event(event, now, horizon):
             elif moment > until_dt:
                 break
         if moment > horizon:
-            break  # aage ke instances aur bhi door honge
+            break  # later instances will be even further away
         generated += 1
         if rule["count"] is not None and generated > rule["count"]:
             break
@@ -542,7 +543,7 @@ def _expand_event(event, now, horizon):
 
 
 class CalendarConnector:
-    """Google Calendar secret ICS URL se sirf padhna. Likhna OAuth maangta hai."""
+    """Read-only Google Calendar via the secret ICS URL. Writing requires OAuth."""
 
     def __init__(self, env, gate=None, opener=None):
         self.env = env or {}
@@ -551,28 +552,28 @@ class CalendarConnector:
 
     def _setup_message(self):
         return (
-            "Calendar setup nahi hai, Lavish. .env file me ye chahiye:\n"
+            "Calendar is not set up yet. The .env file needs:\n"
             "  GOOGLE_CALENDAR_ICS_URL=https://calendar.google.com/calendar/ical/.../basic.ics\n"
-            "Ye 'secret address in iCal format' hai - Google Calendar Settings > apna calendar > "
-            "'Secret address in iCal format' se milta hai. Ye URL kisi ko mat dena, "
-            "jiske paas hoga wo tumhara calendar padh sakega. CONNECTORS.md me steps hain."
+            "This is the 'secret address in iCal format' - find it under Google Calendar Settings > your calendar > "
+            "'Secret address in iCal format'. Do not share this URL with anyone; "
+            "anyone who has it can read your calendar. Steps are in CONNECTORS.md."
         )
 
     def status(self):
         if _env_value(self.env, "GOOGLE_CALENDAR_ICS_URL"):
             return (
-                "Calendar taiyaar hai (ICS se sirf padh sakte hain). "
-                "Sach ye hai: calendar me event likhna ICS se nahi hota, uske liye Google OAuth "
-                "setup chahiye. Tab tak Blanc .ics file bana sakta hai jise tum import kar sakte ho."
+                "Calendar is ready (read-only via ICS). "
+                "To be clear: writing events to the calendar is not possible via ICS; that requires Google OAuth "
+                "setup. Until then, Blanc can create an .ics file that you can import."
             )
         return self._setup_message()
 
     def upcoming(self, limit=10, now=None):
-        """Aane wale events, start time ke order me. Purane hat jate hain.
+        """Upcoming events in start-time order. Past events are dropped.
 
-        now tests ke liye inject ho sakta hai (naive ho to local time);
-        na do to asal abhi ka samay. Repeat wale events agle 90 din tak
-        expand hote hain.
+        now can be injected for tests (naive means local time); if omitted,
+        the actual current time is used. Recurring events are expanded
+        for the next 90 days.
         """
         url = _env_value(self.env, "GOOGLE_CALENDAR_ICS_URL")
         if not url:
@@ -589,10 +590,10 @@ class CalendarConnector:
                 with urllib.request.urlopen(request, timeout=20) as response:
                     text = response.read().decode("utf-8", errors="replace")
         except Exception as exc:
-            return f"Calendar padh nahi paya, Lavish. ICS URL check karo. (error: {exc})"
+            return f"Could not read the calendar. Check the ICS URL. (error: {exc})"
         events = parse_ics(text)
         if not events:
-            return "Calendar me koi event nahi mila, Lavish."
+            return "No events found in the calendar."
         if now is None:
             now = datetime.now(timezone.utc)
         elif now.tzinfo is None:
@@ -602,15 +603,15 @@ class CalendarConnector:
         for event in events:
             instances.extend(_expand_event(event, now, horizon))
         if not instances:
-            return "Aane wala koi event nahi hai, Lavish - purane events hata diye."
-        # Start ke order me; jiska start parse nahi hua wo sabse aakhir me.
+            return "There are no upcoming events - past events were removed."
+        # In start order; events whose start did not parse go last.
         instances.sort(key=lambda item: (item[0] is None, item[0]))
         shown = [event for _moment, event in instances[:limit]]
-        lines = [f"Aane wale calendar events (start time ke order me, pehle {len(shown)}):"]
+        lines = [f"Upcoming calendar events (in start-time order, first {len(shown)}):"]
         for event in shown:
-            line = f"- {event['start']}  {event['summary'] or '(bina naam)'}"
+            line = f"- {event['start']}  {event['summary'] or '(no title)'}"
             if event.get("end"):
-                line += f"  (khatam: {event['end']})"
+                line += f"  (ends: {event['end']})"
             if event.get("location"):
                 line += f"  @ {event['location']}"
             lines.append(line)
@@ -619,7 +620,7 @@ class CalendarConnector:
         return "\n".join(lines)
 
     def create_ics_file(self, path, title, start, end, description=""):
-        """Ek event ki .ics file banao - Google Calendar me import ho sakti hai."""
+        """Create an .ics file for one event - it can be imported into Google Calendar."""
         try:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             lines = [
@@ -641,26 +642,26 @@ class CalendarConnector:
                 target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("\r\n".join(lines), encoding="utf-8")
             return (
-                f".ics file ban gayi, Lavish: {target}\n"
-                "Google Calendar me Settings > Import & export se ise import kar lo."
+                f".ics file created: {target}\n"
+                "Import it in Google Calendar under Settings > Import & export."
             )
         except Exception as exc:
-            return f".ics file ban nahi payi, Lavish. (error: {exc})"
+            return f"Could not create the .ics file. (error: {exc})"
 
 
 # ---------------------------------------------------------------- Drive / Docs
 _OAUTH_SETUP = (
-    "Sach ye hai, Lavish: Google Drive/Docs ke liye OAuth setup chahiye, sirf API key se "
-    "tumhari files nahi khulti. Google Cloud Console me project bana ke OAuth consent screen + "
-    "credentials banana padta hai, phir browser me login karke token milta hai. "
-    "Wo token .env me GOOGLE_OAUTH_TOKEN naam se rakho to Blanc asal API se files padh sakega. "
-    "Token kuch samay baad expire hota hai, phir dobara login karna padega. "
-    "CONNECTORS.md me pura sach aur steps likhe hain - bina token ke Blanc jhoothi success nahi bolega."
+    "To be clear: Google Drive/Docs require OAuth setup; an API key alone "
+    "cannot open your files. Create a project in Google Cloud Console, set up the OAuth consent screen and "
+    "credentials, then log in through the browser to get a token. "
+    "Store that token in .env as GOOGLE_OAUTH_TOKEN and Blanc can read files via the real API. "
+    "The token expires after some time, and you will need to log in again. "
+    "The full details and steps are in CONNECTORS.md - without a token, Blanc will not claim false success."
 )
 
 
 class DriveConnector:
-    """Google Drive - OAuth token ho to asal API, warna saaf setup instructions."""
+    """Google Drive - real API with an OAuth token, otherwise clear setup instructions."""
 
     def __init__(self, env, transport=None):
         self.env = env or {}
@@ -668,7 +669,7 @@ class DriveConnector:
 
     def status(self):
         if _env_value(self.env, "GOOGLE_OAUTH_TOKEN"):
-            return "Drive ke liye OAuth token mila hai - list_files() asal Drive API se chalega. Token expire ho to dobara login karna padega."
+            return "An OAuth token for Drive is available - list_files() will use the real Drive API. If the token expires, you will need to log in again."
         return _OAUTH_SETUP
 
     def list_files(self, limit=10):
@@ -688,11 +689,11 @@ class DriveConnector:
         try:
             data = self.transport(url, "GET", headers, None)
         except Exception as exc:
-            return f"Drive files la nahi paya, Lavish. Token expire to nahi ho gaya? (error: {exc})"
+            return f"Could not fetch Drive files. Has the token expired? (error: {exc})"
         files = data.get("files") if isinstance(data, dict) else None
         if not files:
-            return "Drive me koi file nahi mili, Lavish (ya token ka scope galat hai)."
-        lines = [f"Drive ki {len(files)} files (haale me badli hui pehle):"]
+            return "No files found in Drive (or the token scope is wrong)."
+        lines = [f"{len(files)} Drive files (recently modified first):"]
         for item in files:
             if isinstance(item, dict):
                 lines.append(f"- {item.get('name', '?')}  [{item.get('id', '?')}]  {item.get('mimeType', '')}")
@@ -700,7 +701,7 @@ class DriveConnector:
 
 
 class DocsConnector:
-    """Google Docs - OAuth token ho to asal API, warna saaf setup instructions."""
+    """Google Docs - real API with an OAuth token, otherwise clear setup instructions."""
 
     def __init__(self, env, transport=None):
         self.env = env or {}
@@ -708,7 +709,7 @@ class DocsConnector:
 
     def status(self):
         if _env_value(self.env, "GOOGLE_OAUTH_TOKEN"):
-            return "Docs ke liye OAuth token mila hai - read_doc(doc_id) asal Docs API se chalega. Token expire ho to dobara login karna padega."
+            return "An OAuth token for Docs is available - read_doc(doc_id) will use the real Docs API. If the token expires, you will need to log in again."
         return _OAUTH_SETUP
 
     def read_doc(self, doc_id):
@@ -717,15 +718,15 @@ class DocsConnector:
             return _OAUTH_SETUP
         doc_id = (doc_id or "").strip()
         if not doc_id:
-            return "Doc ki ID do, Lavish - Drive list me har file ke saath ID milti hai."
+            return "Provide the document ID - the Drive list shows an ID next to each file."
         url = f"https://docs.googleapis.com/v1/documents/{urllib.parse.quote(doc_id, safe='')}"
         headers = {"Authorization": f"Bearer {token}", "User-Agent": "BlancAgent"}
         try:
             data = self.transport(url, "GET", headers, None)
         except Exception as exc:
-            return f"Doc padh nahi paya, Lavish. ID aur token check karo. (error: {exc})"
+            return f"Could not read the document. Check the ID and token. (error: {exc})"
         if not isinstance(data, dict):
-            return f"Docs API se ajeeb jawab aaya, Lavish: {data}"
+            return f"Unexpected response from the Docs API: {data}"
         parts = []
         body = data.get("body") or {}
         for element in body.get("content") or []:
@@ -735,8 +736,8 @@ class DocsConnector:
                 if text_run.get("content"):
                     parts.append(text_run["content"])
         text = "".join(parts).strip()
-        title = data.get("title") or "(bina title)"
-        return f"Title: {title}\n\n{text or '(doc khaali hai)'}"
+        title = data.get("title") or "(no title)"
+        return f"Title: {title}\n\n{text or '(the document is empty)'}"
 
 
 # ---------------------------------------------------------------- X (Twitter)
@@ -745,7 +746,7 @@ def _percent_encode(value):
 
 
 class XConnector:
-    """X (Twitter) par post karna - OAuth 1.0a HMAC-SHA1 signing, stdlib se."""
+    """Post to X (Twitter) - OAuth 1.0a HMAC-SHA1 signing, standard library only."""
 
     TWEETS_URL = "https://api.twitter.com/2/tweets"
 
@@ -764,25 +765,25 @@ class XConnector:
 
     def _setup_message(self):
         return (
-            "X setup nahi hai, Lavish. .env file me chaar keys chahiye:\n"
+            "X is not set up yet. The .env file needs four keys:\n"
             "  X_API_KEY=...\n"
             "  X_API_SECRET=...\n"
             "  X_ACCESS_TOKEN=...\n"
             "  X_ACCESS_SECRET=...\n"
-            "Ye developer.x.com par app bana ke milti hain, aur app ki permission "
-            "'Read and write' honi chahiye warna post nahi hoga. CONNECTORS.md me steps hain."
+            "Create an app at developer.x.com to get these; the app permission "
+            "must be 'Read and write' or posting will fail. Steps are in CONNECTORS.md."
         )
 
     def status(self):
         if all(self._keys()):
-            return "X taiyaar hai - post karne se pehle approval lagega."
+            return "X is ready - approval is required before posting."
         return self._setup_message()
 
     def oauth1_header(self, method, url, params=None, nonce=None, timestamp=None):
-        """OAuth 1.0a Authorization header banao (HMAC-SHA1).
+        """Build an OAuth 1.0a Authorization header (HMAC-SHA1).
 
-        params: signature me shamil hone wale query/form params ka dict.
-        JSON body wale request (jaise tweet) me params khaali rakho.
+        params: dict of query/form params to include in the signature.
+        For JSON-body requests (such as a tweet), leave params empty.
         """
         api_key, api_secret, access_token, access_secret = self._keys()
         oauth_params = {
@@ -794,7 +795,7 @@ class XConnector:
             "oauth_version": "1.0",
         }
         signature_params = dict(params or {})
-        # URL me pehle se query ho to wo bhi signature me jati hai.
+        # Any query already in the URL also goes into the signature.
         parsed = urllib.parse.urlparse(url)
         for key, values in urllib.parse.parse_qs(parsed.query).items():
             for value in values:
@@ -830,9 +831,9 @@ class XConnector:
             return self._setup_message()
         text = (text or "").strip()
         if not text:
-            return "Post khaali hai, Lavish - kuch likho pehle."
-        if not _approved(self.gate, f"X par post karna hai:\n{text}"):
-            return "Post nahi kiya gaya, Lavish - approval nahi mila."
+            return "The post is empty - write something first."
+        if not _approved(self.gate, f"Post to X:\n{text}"):
+            return "The post was not published - approval was not granted."
         headers = {
             "Authorization": self.oauth1_header("POST", self.TWEETS_URL, {}),
             "Content-Type": "application/json",
@@ -841,11 +842,11 @@ class XConnector:
         try:
             data = self.transport(self.TWEETS_URL, "POST", headers, {"text": text})
         except Exception as exc:
-            return f"X par post nahi ho paya, Lavish. Keys aur app permission check karo. (error: {exc})"
+            return f"Could not post to X. Check the keys and app permission. (error: {exc})"
         if isinstance(data, dict):
             tweet = data.get("data") or {}
             if tweet.get("id"):
-                return f"Post ho gaya, Lavish! Tweet ID: {tweet['id']}"
+                return f"Posted successfully! Tweet ID: {tweet['id']}"
             if data.get("errors") or data.get("title"):
-                return f"X ne post mana kar diya, Lavish: {data}"
-        return f"X se ajeeb jawab aaya, Lavish: {data}"
+                return f"X rejected the post: {data}"
+        return f"Unexpected response from X: {data}"

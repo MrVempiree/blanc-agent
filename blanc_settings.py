@@ -1,13 +1,13 @@
-"""Blanc settings — custom API providers aur connectors, sirf local .env me.
+"""Blanc settings — custom API providers and connectors, local .env only.
 
-Rules (kabhi mat todo):
-- API key sirf local .env file me rehti hai. UI ko hamesha masked key
-  milti hai (****last4), poori key kabhi bahar nahi jati, kabhi print
-  nahi hoti, error message me bhi nahi.
-- Sirf Python standard library. Windows ki halki machine par bhi chale.
-- Provider presets blanc.py ke PRESETS jaise hi hain (gemini/groq/
-  openrouter/openai), uske upar teen custom slots: custom, custom2,
-  custom3 (env prefix CUSTOM/CUSTOM2/CUSTOM3, har ek ke _NAME,
+Rules (never break these):
+- The API key lives only in the local .env file. The UI always gets
+  a masked key (****last4); the full key never leaves, is never
+  printed, and never appears in error messages.
+- Python standard library only, so it runs on modest Windows machines.
+- Provider presets mirror the PRESETS in blanc.py (gemini/groq/
+  openrouter/openai), plus three custom slots: custom, custom2,
+  custom3 (env prefixes CUSTOM/CUSTOM2/CUSTOM3, each with _NAME,
   _BASE_URL, _API_KEY, _MODEL).
 
 Public API:
@@ -15,7 +15,7 @@ Public API:
     read_env_file(path) -> dict
     write_env_values(path, values) -> None
     PROVIDER_PRESETS -> dict
-    provider_settings(env) -> list[dict]   (masked, kabhi poori key nahi)
+    provider_settings(env) -> list[dict]   (masked, never the full key)
     save_provider_settings(env_path, payload) -> list[dict] (masked)
     test_connection(provider, transport=None) -> {"ok": bool, "message": str}
     fetch_models(provider, transport=None) -> {"ok", "models", "count", "message"}
@@ -30,11 +30,11 @@ import urllib.request
 from pathlib import Path
 
 # ------------------------------------------------------------------ presets
-# blanc.py ke PRESETS se mirror. base_env/name_env extra hain taaki UI se
-# preset ka base_url/naam badla ja sake aur .env me save ho; blanc.py inhe
-# abhi nahi padhta (wo preset base_url hi use karta hai), isliye preset
-# base_url badalna tabhi asar karega jab blanc.py use padhega. Custom
-# slots ka base_url hamesha .env se aata hai.
+# Mirrors the PRESETS in blanc.py. base_env/name_env are extra so the
+# preset base_url/name can be changed from the UI and saved to .env;
+# blanc.py does not read them yet (it uses the preset base_url), so
+# changing a preset base_url only takes effect once blanc.py reads it.
+# Custom slots always take their base_url from .env.
 PROVIDER_PRESETS = {
     "gemini": {
         "name": "Gemini",
@@ -118,8 +118,8 @@ PROVIDER_PRESETS = {
     },
 }
 
-# Canonical order — BLANC_PROVIDERS me na aaye hue providers is order me
-# peeche judte hain.
+# Canonical order — providers not listed in BLANC_PROVIDERS are
+# appended in this order.
 KNOWN_PROVIDER_IDS = tuple(PROVIDER_PRESETS.keys())
 DEFAULT_ORDER = ("gemini", "groq", "openrouter", "openai", "nvidia", "custom")
 
@@ -128,10 +128,10 @@ CLEAR_KEY = "__CLEAR__"
 
 # ------------------------------------------------------------------ masking
 def mask_key(key):
-    """Key ko UI ke liye mask karo: '' khaali par, warna **** + last 4.
+    """Mask a key for the UI: '' when empty, otherwise **** + last 4.
 
-    Bahut chhoti key (4 ya usse kam) poori mask hoti hai, taaki uska
-    koi hissa bhi na dikhe.
+    A very short key (4 characters or fewer) is masked entirely, so
+    no part of it is visible.
     """
     key = str(key or "").strip()
     if not key:
@@ -142,7 +142,7 @@ def mask_key(key):
 
 
 def _scrub(text, secret):
-    """Message me se secret hata do (error me key leak na ho)."""
+    """Remove the secret from a message (so errors never leak the key)."""
     text = str(text or "")
     secret = str(secret or "").strip()
     if secret:
@@ -152,10 +152,10 @@ def _scrub(text, secret):
 
 # ------------------------------------------------------------------ .env IO
 def read_env_file(path):
-    """Simple .env parser -> dict. File na ho to khaali dict.
+    """Simple .env parser -> dict. Empty dict if the file is missing.
 
-    Comments (#...) aur khaali lines ignore hoti hain. Value ke aas-paas
-    ke quotes hat jate hain. 'export KEY=value' bhi chalega.
+    Comments (#...) and blank lines are ignored. Quotes around the
+    value are stripped. 'export KEY=value' also works.
     """
     values = {}
     if not path:
@@ -185,20 +185,20 @@ def _format_env_value(value):
     value = "" if value is None else str(value)
     if value == "":
         return ""
-    # Space, # ya quote ho to double-quote me band karo, warna plain.
+    # Double-quote when there is a space, #, or quote; otherwise plain.
     if re.search(r'[\s#"\'\\]', value):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return value
 
 
 def write_env_values(path, values):
-    """KEY=value jodiyon ko .env me likho, baaki file jaisi hai waisi rakho.
+    """Write KEY=value pairs to .env, keeping the rest of the file as-is.
 
-    - Dusri lines aur comments preserve rehte hain.
-    - Jo key pehle se hai wo wahin update hoti hai (duplicate ho to
-      pehli update, baaki duplicate lines hat jati hain taaki purani
-      value baad me jeet na jaye).
-    - Nayi key file ke end me judti hai. File na ho to ban jati hai.
+    - Other lines and comments are preserved.
+    - An existing key is updated in place (with duplicates, the first
+      is updated and the rest are removed so an old value cannot win
+      later).
+    - A new key is appended at the end. The file is created if missing.
     """
     env_path = Path(path)
     values = {str(k): ("" if v is None else str(v)) for k, v in dict(values).items()}
@@ -220,7 +220,7 @@ def write_env_values(path, values):
         if key and key in values:
             if key in remaining:
                 out.append(f"{key}={_format_env_value(remaining.pop(key))}")
-            # duplicate purani line chhod do
+            # drop the duplicate old line
             continue
         out.append(line)
 
@@ -234,7 +234,7 @@ def write_env_values(path, values):
 
 # ------------------------------------------------------------------ providers
 def _parse_order(env):
-    """BLANC_PROVIDERS se order nikalo; na ho to default order."""
+    """Read the order from BLANC_PROVIDERS; default order if unset."""
     raw = str((env or {}).get("BLANC_PROVIDERS", "") or "").strip()
     if not raw:
         return list(DEFAULT_ORDER)
@@ -247,7 +247,7 @@ def _parse_order(env):
 
 
 def _provider_values(env, pid):
-    """Ek provider ke asal (unmasked) values — sirf andar ke use ke liye."""
+    """A provider's real (unmasked) values — internal use only."""
     preset = PROVIDER_PRESETS[pid]
     env = env or {}
     name = str(env.get(preset["name_env"], "") or "").strip() or preset["name"]
@@ -258,11 +258,11 @@ def _provider_values(env, pid):
 
 
 def provider_settings(env):
-    """Saare providers ki masked settings list.
+    """Masked settings list for all providers.
 
-    Pehle BLANC_PROVIDERS wale order me, phir bache hue known providers.
-    Har item: {id, name, base_url, model, key_masked, configured, custom}.
-    Poori API key isme KABHI nahi hoti.
+    First in BLANC_PROVIDERS order, then the remaining known providers.
+    Each item: {id, name, base_url, model, key_masked, configured, custom}.
+    The full API key is NEVER in here.
     """
     env = dict(env or {})
     order = _parse_order(env)
@@ -286,26 +286,26 @@ def _validate_base_url(pid, base_url):
     parsed = urllib.parse.urlparse(base_url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError(
-            f"{pid} ka base_url galat hai bro — http:// ya https:// se shuru "
-            "hone wala poora URL daalo."
+            f"The base_url for {pid} is invalid — enter a full URL "
+            "starting with http:// or https://."
         )
 
 
 def save_provider_settings(env_path, payload):
-    """Settings payload ko .env me save karo, masked settings wapas do.
+    """Save a settings payload to .env and return the masked settings.
 
     payload: {"order": [ids...],
               "providers": {id: {"name"?, "base_url"?, "model"?, "api_key"?}}}
-    - api_key khaali/missing = purani key waisi hi rakho.
-    - api_key == "__CLEAR__" = key saaf kar do.
-    - Galat id / galat base_url / key ke saath khaali model -> ValueError,
-      aur kuch bhi save nahi hota (pehle poora validate, phir likho).
+    - api_key empty/missing = keep the existing key as-is.
+    - api_key == "__CLEAR__" = clear the key.
+    - Invalid id / invalid base_url / empty model with a key ->
+      ValueError, and nothing is saved (validate fully, then write).
     """
     if not isinstance(payload, dict):
-        raise ValueError("Settings payload galat hai bro — dict bhejo.")
+        raise ValueError("Invalid settings payload — send a dict.")
     current = read_env_file(env_path)
 
-    # ---- order validate
+    # ---- validate the order
     if payload.get("order") is None:
         order = _parse_order(current)
     else:
@@ -313,29 +313,29 @@ def save_provider_settings(env_path, payload):
         if isinstance(raw_order, str):
             raw_order = [p for p in raw_order.split(",")]
         if not isinstance(raw_order, (list, tuple)) or not raw_order:
-            raise ValueError("Provider order khaali hai bro — kam se kam ek provider rakho.")
+            raise ValueError("The provider order is empty — keep at least one provider.")
         order = []
         for part in raw_order:
             pid = str(part).strip().lower()
             if pid not in PROVIDER_PRESETS:
-                raise ValueError(f"Unknown provider id: {pid!r} — ye nahi chalega bro.")
+                raise ValueError(f"Unknown provider id: {pid!r}.")
             if pid not in order:
                 order.append(pid)
 
     providers = payload.get("providers") or {}
     if not isinstance(providers, dict):
-        raise ValueError("providers wala hissa galat hai bro — dict bhejo.")
+        raise ValueError("Invalid providers section — send a dict.")
 
-    # ---- pehle sab validate karo, values banao; file baad me likho
+    # ---- validate everything and build values first; write the file after
     values = {"BLANC_PROVIDERS": ",".join(order)}
     for raw_pid, fields in providers.items():
         pid = str(raw_pid).strip().lower()
         if pid not in PROVIDER_PRESETS:
-            raise ValueError(f"Unknown provider id: {raw_pid!r} — ye nahi chalega bro.")
+            raise ValueError(f"Unknown provider id: {raw_pid!r}.")
         if fields is None:
             continue
         if not isinstance(fields, dict):
-            raise ValueError(f"{pid} ki settings galat hain bro — dict bhejo.")
+            raise ValueError(f"Invalid settings for {pid} — send a dict.")
         preset = PROVIDER_PRESETS[pid]
         existing = _provider_values(current, pid)
 
@@ -346,7 +346,7 @@ def save_provider_settings(env_path, payload):
             base_url = str(fields["base_url"]).strip().rstrip("/")
             if base_url:
                 _validate_base_url(pid, base_url)
-            # khaali base_url: custom ke liye saaf, preset ke liye default par wapas
+            # empty base_url: cleared for custom, back to default for presets
             values[preset["base_env"]] = base_url
 
         model_given = "model" in fields and fields["model"] is not None
@@ -362,8 +362,8 @@ def save_provider_settings(env_path, payload):
                 effective_model = model or preset["model"]
                 if not effective_model:
                     raise ValueError(
-                        f"{pid} ke liye model khaali hai bro — key ke saath "
-                        "model ka naam bhi daalo."
+                        f"The model for {pid} is empty — enter a model "
+                        "name along with the key."
                     )
                 effective_base = (
                     str(fields.get("base_url") or "").strip()
@@ -371,11 +371,11 @@ def save_provider_settings(env_path, payload):
                 )
                 if not effective_base:
                     raise ValueError(
-                        f"{pid} ke liye base_url khaali hai bro — key ke saath "
-                        "base_url bhi daalo."
+                        f"The base_url for {pid} is empty — enter a "
+                        "base_url along with the key."
                     )
                 values[preset["key_env"]] = api_key
-            # khaali api_key = purani key rakho, kuch mat likho
+            # empty api_key = keep the existing key, write nothing
 
     write_env_values(env_path, values)
     return provider_settings(read_env_file(env_path))
@@ -389,12 +389,13 @@ def _default_transport(url, headers, data_bytes):
 
 
 def test_connection(provider, transport=None):
-    """Provider ko chhota sa ping bhejo: {ok, message}.
+    """Send the provider a small ping: {ok, message}.
 
     provider: {"base_url": ..., "model": ..., "api_key": ...}
-    transport(url, headers, data_bytes) -> dict inject kar sakte ho
-    (tests ke liye). Default urllib se {base_url}/chat/completions par
-    tiny ping jata hai. Message me key kabhi nahi aati.
+    transport(url, headers, data_bytes) -> dict can be injected
+    (for tests). By default a tiny ping goes to
+    {base_url}/chat/completions via urllib. The key never appears
+    in the message.
     """
     provider = dict(provider or {})
     base_url = str(provider.get("base_url", "") or "").strip().rstrip("/")
@@ -402,14 +403,14 @@ def test_connection(provider, transport=None):
     api_key = str(provider.get("api_key", "") or provider.get("key", "") or "").strip()
 
     if not base_url:
-        return {"ok": False, "message": "Base URL khaali hai bro — pehle base_url daalo."}
+        return {"ok": False, "message": "The base URL is empty — enter a base_url first."}
     parsed = urllib.parse.urlparse(base_url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return {"ok": False, "message": "Base URL galat hai bro — http:// ya https:// wala poora URL daalo."}
+        return {"ok": False, "message": "The base URL is invalid — enter a full URL with http:// or https://."}
     if not model:
-        return {"ok": False, "message": "Model khaali hai bro — model ka naam daalo."}
+        return {"ok": False, "message": "The model is empty — enter a model name."}
     if not api_key:
-        return {"ok": False, "message": "API key khaali hai bro — pehle key daalo, phir test karo."}
+        return {"ok": False, "message": "The API key is empty — enter a key first, then test."}
 
     url = base_url if base_url.endswith("/chat/completions") else base_url + "/chat/completions"
     payload = {
@@ -431,12 +432,12 @@ def test_connection(provider, transport=None):
             detail = exc.read().decode("utf-8", errors="ignore")[:200]
         except Exception:
             detail = ""
-        message = f"Provider ne mana kiya (HTTP {exc.code})."
+        message = f"The provider declined the request (HTTP {exc.code})."
         if detail:
             message += " " + _scrub(detail, api_key).strip()
         return {"ok": False, "message": message[:300]}
-    except Exception as exc:  # network, timeout, galat JSON — sab yahan
-        return {"ok": False, "message": ("Connection fail ho gaya bro: "
+    except Exception as exc:  # network, timeout, invalid JSON — all land here
+        return {"ok": False, "message": ("Connection failed: "
                                          + _scrub(str(exc), api_key))[:300]}
 
     if isinstance(data, dict) and data.get("error"):
@@ -445,19 +446,20 @@ def test_connection(provider, transport=None):
         return {"ok": False,
                 "message": ("Provider error: " + _scrub(detail or "unknown", api_key))[:300]}
     if isinstance(data, dict) and data.get("choices"):
-        return {"ok": True, "message": f"Connection chal gaya bro — {model} jawab de raha hai."}
-    # Kuch providers ping par choices nahi bhi bhejte; jawab aaya matlab
-    # server zinda hai, par pakka nahi — saaf bolo.
+        return {"ok": True, "message": f"Connection works — {model} is responding."}
+    # Some providers do not send choices on a ping; a reply means the
+    # server is alive, but it is not certain — say so clearly.
     return {"ok": False,
-            "message": "Provider se jawab aaya par samajh nahi aaya bro — model/base_url check karo."}
+            "message": "The provider replied, but the response was not understood — check the model/base_url."}
 
 
 # ------------------------------------------------------------------ models fetch
 def _models_url(base_url):
-    """Base URL se /models wala URL banao.
+    """Build the /models URL from a base URL.
 
-    User ne galti se .../chat/completions ya .../models tak ka URL
-    daal diya ho to use saaf karke sahi jagah pahuncho.
+    If the user mistakenly entered a URL ending in
+    .../chat/completions or .../models, clean it up and land in the
+    right place.
     """
     base = str(base_url or "").strip().rstrip("/")
     for suffix in ("/chat/completions", "/models"):
@@ -474,11 +476,11 @@ def _default_models_transport(url, headers):
 
 
 def _parse_model_ids(data):
-    """Provider ke jawab se model id ki saaf list nikalo.
+    """Extract a clean list of model ids from the provider response.
 
-    Aam shape: {"data": [{"id": "..."}]}. Kuch providers {"models": [...]}
-    ya seedhi list bhejte hain, kuch item sirf string hota hai. Duplicate
-    hatao, order waisa hi rakho jaisa provider ne diya.
+    Usual shape: {"data": [{"id": "..."}]}. Some providers send
+    {"models": [...]} or a plain list, and some items are just
+    strings. Remove duplicates, keep the provider's order.
     """
     items = []
     if isinstance(data, dict):
@@ -494,8 +496,8 @@ def _parse_model_ids(data):
             mid = str(item.get("id") or item.get("name") or "").strip()
         else:
             mid = str(item or "").strip()
-        # Gemini style "models/gemini-..." aaye to prefix hatao, chat
-        # completions me bina prefix wala naam chalta hai.
+        # Strip a Gemini-style "models/gemini-..." prefix; chat
+        # completions use the name without the prefix.
         if mid.startswith("models/"):
             mid = mid[len("models/"):]
         if mid and mid not in ids:
@@ -504,12 +506,12 @@ def _parse_model_ids(data):
 
 
 def fetch_models(provider, transport=None):
-    """Provider se model list fetch karo: {ok, models, count, message}.
+    """Fetch the model list from the provider: {ok, models, count, message}.
 
-    provider: {"base_url": ..., "api_key": ...} — key sirf Authorization
-    header me server-side jati hai, jawab/message me kabhi nahi aati.
-    transport(url, headers) -> dict inject kar sakte ho (tests ke liye).
-    GET {base_url}/models chalta hai (OpenAI-compatible tareeka).
+    provider: {"base_url": ..., "api_key": ...} — the key only goes
+    in the Authorization header server-side and never appears in the
+    response/message. transport(url, headers) -> dict can be injected
+    (for tests). Uses GET {base_url}/models (OpenAI-compatible).
     """
     provider = dict(provider or {})
     base_url = str(provider.get("base_url", "") or "").strip().rstrip("/")
@@ -520,15 +522,15 @@ def fetch_models(provider, transport=None):
                 "message": _scrub(message, api_key)[:300]}
 
     if not base_url:
-        return fail("Base URL khaali hai bro — pehle base_url daalo, "
-                    "phir Models fetch karo.")
+        return fail("The base URL is empty — enter a base_url first, "
+                    "then fetch models.")
     parsed = urllib.parse.urlparse(base_url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return fail("Base URL galat hai bro — http:// ya https:// wala "
-                    "poora URL daalo, jaise https://integrate.api.nvidia.com/v1")
+        return fail("The base URL is invalid — enter a full URL with "
+                    "http:// or https://, e.g. https://integrate.api.nvidia.com/v1")
     if not api_key:
-        return fail("API key khaali hai bro — pehle key daalo (ya Save karke "
-                    "rakho), phir Models fetch karo.")
+        return fail("The API key is empty — enter a key first (or save "
+                    "one), then fetch models.")
 
     url = _models_url(base_url)
     headers = {"Accept": "application/json",
@@ -543,23 +545,24 @@ def fetch_models(provider, transport=None):
         except Exception:
             detail = ""
         if exc.code in (401, 403):
-            message = ("Key galat lagti hai bro (HTTP "
-                       f"{exc.code}) — sahi API key daalo, phir fetch karo.")
+            message = ("The key looks invalid (HTTP "
+                       f"{exc.code}) — enter a valid API key, then fetch again.")
         elif exc.code == 404:
-            message = ("Is provider par /models wala rasta nahi mila bro "
-                       "(HTTP 404) — base_url check karo, ya model ka naam "
-                       "haath se likh do.")
+            message = ("No /models endpoint was found on this provider "
+                       "(HTTP 404) — check the base_url, or type the "
+                       "model name manually.")
         elif exc.code == 429:
-            message = ("Provider ne limit laga di bro (HTTP 429) — thodi "
-                       "der baad dobara fetch karo, ya model haath se likho.")
+            message = ("The provider rate-limited the request (HTTP 429) "
+                       "— fetch again in a little while, or type the "
+                       "model manually.")
         else:
-            message = f"Provider ne mana kiya (HTTP {exc.code})."
+            message = f"The provider declined the request (HTTP {exc.code})."
         if detail and exc.code not in (401, 403):
             message += " " + detail.strip()
         return fail(message)
-    except Exception as exc:  # network, timeout, galat JSON — sab yahan
-        return fail("Model fetch nahi ho paya bro — net ya base_url "
-                    f"check karo: {exc}")
+    except Exception as exc:  # network, timeout, invalid JSON — all land here
+        return fail("Could not fetch models — check the network or "
+                    f"base_url: {exc}")
 
     if isinstance(data, dict) and data.get("error"):
         err = data["error"]
@@ -568,14 +571,14 @@ def fetch_models(provider, transport=None):
 
     models = _parse_model_ids(data)
     if not models:
-        return fail("Provider se jawab aaya par model list khaali hai bro — "
-                    "base_url/key check karo, ya model ka naam haath se likho.")
+        return fail("The provider replied, but the model list is empty — "
+                    "check the base_url/key, or type the model name manually.")
     return {
         "ok": True,
         "models": models,
         "count": len(models),
-        "message": f"{len(models)} model mil gaye bro — neeche se select karo, "
-                   "phir Save dabao.",
+        "message": f"Found {len(models)} models — select one below, "
+                   "then press Save.",
     }
 
 
@@ -585,10 +588,10 @@ def _has(env, *names):
 
 
 def connector_status(env):
-    """Connectors ki haalat: [{id, label, configured, hint}].
+    """Connector status: [{id, label, configured, hint}].
 
-    Sirf ye batata hai ki .env me zaroori cheezein hain ya nahi —
-    koi secret value kabhi bahar nahi jati.
+    Only reports whether the required values are present in .env —
+    no secret value ever leaves.
     """
     env = dict(env or {})
     return [
@@ -596,57 +599,57 @@ def connector_status(env):
             "id": "gmail",
             "label": "Gmail",
             "configured": _has(env, "GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"),
-            "hint": ".env me GMAIL_ADDRESS aur GMAIL_APP_PASSWORD (Google App Password) daalo bro.",
+            "hint": "Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD (Google App Password) to .env.",
         },
         {
             "id": "github",
             "label": "GitHub",
             "configured": _has(env, "GITHUB_TOKEN"),
-            "hint": ".env me GITHUB_TOKEN daalo bro (GitHub Settings > Developer settings se banta hai).",
+            "hint": "Add GITHUB_TOKEN to .env (created under GitHub Settings > Developer settings).",
         },
         {
             "id": "calendar",
             "label": "Google Calendar",
             "configured": _has(env, "GOOGLE_CALENDAR_ICS_URL") or _has(env, "GOOGLE_CLIENT_ID"),
-            "hint": ".env me GOOGLE_CALENDAR_ICS_URL (secret iCal link) ya GOOGLE_CLIENT_ID daalo bro.",
+            "hint": "Add GOOGLE_CALENDAR_ICS_URL (secret iCal link) or GOOGLE_CLIENT_ID to .env.",
         },
         {
             "id": "drive",
             "label": "Google Drive",
             "configured": _has(env, "GOOGLE_CLIENT_ID"),
-            "hint": ".env me GOOGLE_CLIENT_ID (aur secret) daal ke Google login karo bro.",
+            "hint": "Add GOOGLE_CLIENT_ID (and its secret) to .env and sign in with Google.",
         },
         {
             "id": "docs",
             "label": "Google Docs",
             "configured": _has(env, "GOOGLE_CLIENT_ID"),
-            "hint": "Drive wala hi Google login Docs ke liye bhi chalega bro — GOOGLE_CLIENT_ID daalo.",
+            "hint": "The same Google sign-in as Drive also works for Docs — add GOOGLE_CLIENT_ID.",
         },
         {
             "id": "x",
             "label": "X (Twitter)",
             "configured": _has(env, "X_API_KEY", "X_API_SECRET",
                                "X_ACCESS_TOKEN", "X_ACCESS_SECRET"),
-            "hint": ".env me X ki chaaro keys daalo bro: X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET.",
+            "hint": "Add all four X keys to .env: X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET.",
         },
         {
             "id": "telegram",
             "label": "Telegram",
             "configured": _has(env, "TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_USER_ID"),
-            "hint": ".env me TELEGRAM_BOT_TOKEN (@BotFather se) aur TELEGRAM_ALLOWED_USER_ID (tumhari id) daalo bro.",
+            "hint": "Add TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_ALLOWED_USER_ID (your id) to .env.",
         },
         {
             "id": "whatsapp",
             "label": "WhatsApp",
             "configured": _has(env, "WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID",
                                "WHATSAPP_VERIFY_TOKEN", "WHATSAPP_ALLOWED_NUMBERS"),
-            "hint": ".env me WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_VERIFY_TOKEN aur WHATSAPP_ALLOWED_NUMBERS daalo bro (Meta developer app se milta hai).",
+            "hint": "Add WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_VERIFY_TOKEN, and WHATSAPP_ALLOWED_NUMBERS to .env (from a Meta developer app).",
         },
     ]
 
 
 def saved_provider_key(env, pid):
-    """Saved key andar ke use ke liye (test ping). UI ko kabhi mat do."""
+    """Saved key for internal use (test ping). Never give it to the UI."""
     pid = str(pid or "").strip().lower()
     if pid not in PROVIDER_PRESETS:
         return ""
@@ -654,7 +657,7 @@ def saved_provider_key(env, pid):
 
 
 def saved_provider(env, pid):
-    """Saved provider ke asal values andar ke use ke liye (test ping)."""
+    """Saved provider's real values for internal use (test ping)."""
     pid = str(pid or "").strip().lower()
     if pid not in PROVIDER_PRESETS:
         return None

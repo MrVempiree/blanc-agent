@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""Blanc backup - yaadein, goals aur reminders ek JSON file me save/restore karo.
+"""Blanc backup - save and restore memories, goals, and reminders in one JSON file.
 
 Usage (parent wiring):
     import blanc_backup
     counts = blanc_backup.export_backup(DEFAULT_DB, "blanc-backup.json")
     counts = blanc_backup.import_backup(DEFAULT_DB, "blanc-backup.json")
 
-Ya seedha terminal se:
+Or directly from the terminal:
     python blanc_backup.py export blanc-backup.json
     python blanc_backup.py import blanc-backup.json
 
-Restore ka tareeka: MERGE hota hai, purana data mita nahi.
-- Har row ko nayi id milti hai, isliye purani id se takraav nahi hota.
-- goal_progress apne goal se judi rehti hai (purani goal id -> nayi goal id
-  ka map bana kar joda jata hai).
-- Ek hi backup do baar import karoge to data do baar aa jayega (duplicate).
-  Galti se do baar mat chalana bro.
-- Conversations backup me nahi jati, sirf memories/goals/goal_progress/
-  reminders jate hain (yahi asli kaam ka data hai).
+Restore behavior: it MERGES; existing data is not deleted.
+- Every row gets a new id, so there is no clash with old ids.
+- goal_progress stays linked to its goal (an old goal id -> new goal id
+  map is built and used to reconnect it).
+- Importing the same backup twice duplicates the data.
+  Do not run it twice by mistake.
+- Conversations are not included in the backup; only memories, goals,
+  goal_progress, and reminders are (that is the data that matters).
 
-Note: backup file me tumhari yaadein saaf text me hoti hain - use private
-rakho, kisi ko bhejo mat, public jagah upload mat karo.
+Note: the backup file contains your memories in plain text - keep it
+private, do not send it to anyone, and do not upload it anywhere public.
 """
 import json
 import sqlite3
@@ -28,7 +28,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-# blanc.py ke MemoryStore wala hi schema. Table missing ho to bhi chalega.
+# Same schema as the MemoryStore in blanc.py. Works even if a table is missing.
 TABLES = {
     "memories": ["id", "ts", "category", "text"],
     "goals": ["id", "ts", "title", "status", "note"],
@@ -59,12 +59,12 @@ def _existing_tables(conn):
 
 
 def export_backup(db_path, out_path):
-    """DB se JSON backup banao. Return: {table: kitni rows gayi} counts dict."""
+    """Create a JSON backup from the DB. Returns a {table: rows exported} counts dict."""
     db_path = Path(db_path)
     if not db_path.is_file():
         raise FileNotFoundError(
-            f"Bro, database file nahi mili: {db_path} - "
-            "pehle Blanc ek baar chalao, db khud ban jayegi.")
+            f"Database file not found: {db_path} - "
+            "run Blanc once first and the database will be created automatically.")
     conn = sqlite3.connect(str(db_path))
     try:
         present = _existing_tables(conn)
@@ -72,7 +72,7 @@ def export_backup(db_path, out_path):
         counts = {}
         for table, columns in TABLES.items():
             if table not in present:
-                tables[table] = []  # table hi nahi hai, khaali maan lo
+                tables[table] = []  # table does not exist; treat it as empty
                 counts[table] = 0
                 continue
             rows = conn.execute(
@@ -98,7 +98,7 @@ def export_backup(db_path, out_path):
 
 
 def _insert_row(conn, table, row, extra=None):
-    """Row ko nayi id ke saath daalo, nayi id wapas do."""
+    """Insert a row with a new id and return the new id."""
     columns = [c for c in TABLES[table] if c != "id"]
     values = []
     for col in columns:
@@ -114,24 +114,24 @@ def _insert_row(conn, table, row, extra=None):
 
 
 def import_backup(db_path, in_path):
-    """JSON backup ko DB me merge karo (purana data nahi mitega).
+    """Merge a JSON backup into the DB (existing data is kept).
 
-    Return: {table: kitni rows aayi} counts dict.
-    goal_progress sirf tab aati hai jab uska goal backup me ho.
+    Returns a {table: rows imported} counts dict.
+    goal_progress is imported only when its goal is in the backup.
     """
     in_path = Path(in_path)
     if not in_path.is_file():
-        raise FileNotFoundError(f"Bro, backup file nahi mili: {in_path}")
+        raise FileNotFoundError(f"Backup file not found: {in_path}")
     try:
         payload = json.loads(in_path.read_text(encoding="utf-8"))
     except (ValueError, UnicodeDecodeError):
         raise ValueError(
-            "Bro, ye backup file sahi JSON nahi hai - file kharab ho sakti hai, "
-            "doosri copy try karo.")
+            "This backup file is not valid JSON - the file may be corrupted; "
+            "try another copy.")
     tables = payload.get("tables") if isinstance(payload, dict) else None
     if not isinstance(tables, dict):
         raise ValueError(
-            "Bro, ye Blanc ki backup file nahi lagti (tables wala hissa missing hai).")
+            "This does not look like a Blanc backup file (the tables section is missing).")
 
     db_path = Path(db_path)
     if db_path.parent and str(db_path.parent) not in ("", "."):
@@ -140,7 +140,7 @@ def import_backup(db_path, in_path):
     counts = {table: 0 for table in TABLES}
     try:
         conn.executescript(_SCHEMA)
-        with conn:  # ek hi transaction - beech me fail ho to kuch aadha nahi ghusega
+        with conn:  # a single transaction - if it fails midway, nothing partial is written
             for row in tables.get("memories") or []:
                 if isinstance(row, dict):
                     _insert_row(conn, "memories", row)
@@ -159,7 +159,7 @@ def import_backup(db_path, in_path):
                     continue
                 new_goal_id = goal_id_map.get(row.get("goal_id"))
                 if new_goal_id is None:
-                    continue  # goal hi backup me nahi, ye progress akeli bekaar hai
+                    continue  # the goal itself is not in the backup, so this progress row is useless alone
                 _insert_row(conn, "goal_progress", row,
                             extra={"goal_id": new_goal_id})
                 counts["goal_progress"] += 1
@@ -180,18 +180,18 @@ if __name__ == "__main__":
         try:
             if sys.argv[1] == "export":
                 result = export_backup(db, sys.argv[2])
-                print(f"Backup ban gaya bro: {sys.argv[2]}")
+                print(f"Backup created: {sys.argv[2]}")
             else:
                 result = import_backup(db, sys.argv[2])
-                print("Backup restore (merge) ho gaya bro. "
-                      "Purana data bhi waisa ka waisa hai.")
+                print("Backup restored (merged) successfully. "
+                      "Your existing data is unchanged.")
             for table, n in result.items():
                 print(f"  {table}: {n}")
         except (FileNotFoundError, ValueError) as exc:
             print(exc)
             sys.exit(1)
     else:
-        print("Aise chalao bro:")
+        print("Usage:")
         print("  python blanc_backup.py export blanc-backup.json")
         print("  python blanc_backup.py import blanc-backup.json")
         sys.exit(1)

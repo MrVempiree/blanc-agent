@@ -1,41 +1,41 @@
 """Blanc specialist mode playbooks loader.
 
-Playbooks plain markdown files hain `playbooks/` folder me (is file ke
-bagal me). Har mode ka playbook prompt text hai jo Blanc us mode me load
-karke apne system prompt me jod sakta hai.
+Playbooks are plain Markdown files in the `playbooks/` folder (next to
+this file). Each mode's playbook is prompt text that Blanc can load in
+that mode and add to its system prompt.
 
-Sirf standard library. Windows par bhi chalega (pathlib use hua hai).
+Standard library only. Works on Windows too (uses pathlib).
 """
 
 from pathlib import Path
 
-# Default: is file ke bagal wala playbooks/ folder.
+# Default: the playbooks/ folder next to this file.
 _DEFAULT_BASE = Path(__file__).resolve().parent / "playbooks"
 
 
 def _resolve_base(base_dir=None):
-    """base_dir diya ho to wahi, warna default playbooks/ folder."""
+    """Use base_dir if given, otherwise the default playbooks/ folder."""
     if base_dir is None:
         return _DEFAULT_BASE
     return Path(base_dir)
 
 
 def load_playbook(mode, base_dir=None):
-    """Mode ka playbook text return karo, na mile to "".
+    """Return the playbook text for a mode, or "" if not found.
 
-    mode: "dev", "cyber", "research", "writing", "trade" jaisa naam
-          (case-insensitive, aas-paas ke space chalenge).
-    base_dir: playbooks folder ka path; None ho to is file ke bagal
-              wala playbooks/ folder.
+    mode: a name such as "dev", "cyber", "research", "writing", "trade"
+          (case-insensitive; surrounding spaces are allowed).
+    base_dir: path to the playbooks folder; if None, the playbooks/
+              folder next to this file is used.
 
-    Unknown mode, khaali mode, ya file missing ho to "" return hota hai —
-    crash kabhi nahi. Path traversal wale naam ("../kuch") bhi "" denge.
+    Returns "" for an unknown mode, an empty mode, or a missing file —
+    it never crashes. Path-traversal names ("../something") also return "".
     """
     if not mode or not isinstance(mode, str):
         return ""
     name = mode.strip().lower()
-    # Sirf simple naam allow karo: letters, digits, dash, underscore.
-    # Isse "../" type ke path bahar nahi ja sakte.
+    # Allow only simple names: letters, digits, dash, underscore.
+    # This prevents "../" style paths from escaping the folder.
     if not name or not all(ch.isalnum() or ch in "-_" for ch in name):
         return ""
     path = _resolve_base(base_dir) / (name + ".md")
@@ -46,10 +46,10 @@ def load_playbook(mode, base_dir=None):
 
 
 def available_modes(base_dir=None):
-    """Available modes ki sorted list, jaise ["cyber", "dev", ...].
+    """Sorted list of available modes, e.g. ["cyber", "dev", ...].
 
-    base_dir: playbooks folder ka path; None ho to default folder.
-    Folder hi na ho to khaali list.
+    base_dir: path to the playbooks folder; if None, the default folder.
+    Returns an empty list if the folder does not exist.
     """
     base = _resolve_base(base_dir)
     try:

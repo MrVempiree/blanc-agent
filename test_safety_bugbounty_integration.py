@@ -23,7 +23,7 @@ class SafetyPromptTests(unittest.TestCase):
         for mode in blanc.MODES:
             agent = BlancAgent(blanc.MockProvider(), self.tools, self.memory, mode=mode)
             prompt = agent.system_prompt()
-            self.assertIn("uncensored NAHI", prompt, mode)
+            self.assertIn("NOT uncensored", prompt, mode)
             self.assertIn("malware", prompt, mode)
             self.assertIn("prompt injection", prompt, mode)
             self.assertIn("approval", prompt.lower(), mode)
@@ -69,7 +69,7 @@ class BugBountyToolTests(unittest.TestCase):
 
     def test_duplicate_tracker_via_tools(self):
         tools = self._tools(lambda d: False)
-        self.assertIn("pehle reported nahi", tools.bb_check_duplicate("example.com"))
+        self.assertIn("has not been reported before", tools.bb_check_duplicate("example.com"))
         tools.bb_add_reported("https://www.Example.com/path", contact="security@example.com",
                               bug_type="XSS", severity="High")
         self.assertIn("DUPLICATE", tools.bb_check_duplicate("example.com"))
@@ -87,7 +87,7 @@ class BugBountyToolTests(unittest.TestCase):
         self.assertIn("GitHub: https://github.com/MrVempiree", draft)
         low = tools.bb_report_draft("Clickjacking", "Low", "https://example.com",
                                     "x", "y", "z", "fix")
-        self.assertIn("nahi bana", low)
+        self.assertIn("not created", low)
 
     def test_send_report_blocked_without_approval(self):
         tools = self._tools(lambda d: False)
@@ -97,7 +97,7 @@ class BugBountyToolTests(unittest.TestCase):
         out = tools.bb_send_report("security@example.com",
                                    "Security issue on your website", draft,
                                    domain="example.com")
-        self.assertIn("Approval nahi mila", out)
+        self.assertIn("Approval not granted", out)
 
     def test_send_report_duplicate_blocked_before_gate(self):
         calls = []

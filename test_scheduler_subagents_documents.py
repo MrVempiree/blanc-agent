@@ -144,7 +144,7 @@ class TestSubagents(unittest.TestCase):
     def test_merge_and_runner(self):
         summary = merge_results(run_parallel(["ek", "fail"], FakeAgent))
         self.assertIn("jawab: ek", summary)
-        self.assertIn("Galti", summary)
+        self.assertIn("Error", summary)
         out = ParallelRunner(FakeAgent).run(["hello"])
         self.assertIn("jawab: hello", out)
 
@@ -194,7 +194,7 @@ class TestDocuments(unittest.TestCase):
     def test_voice_note(self):
         out = voice_note("Namaste dost", self.ws, "voice.mp3")
         self.assertIsInstance(out, str)
-        if out.startswith("Voice note nahi bana:"):
+        if out.startswith("Voice note could not be created:"):
             self.assertIn("pip install edge-tts", out)
         else:
             self.assertTrue(Path(out).exists())

@@ -1,7 +1,7 @@
 """Blanc browser tools - web search, page fetch, optional Playwright automation.
 
-Stdlib only. Playwright optional hai, lazy import hota hai.
-User-facing strings Roman Hinglish me hain.
+Standard library only. Playwright is optional and imported lazily.
+User-facing strings are in English.
 """
 
 import html as _html
@@ -16,17 +16,17 @@ _USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BlancAgent"
 _MAX_TEXT_CHARS = 8000
 
 PLAYWRIGHT_MISSING = (
-    "Browser automation ke liye Playwright installed nahi hai.\n"
-    "Install karne ke liye ye do command chalao:\n"
+    "Playwright is not installed, so browser automation is unavailable.\n"
+    "Run these two commands to install it:\n"
     "  pip install playwright\n"
     "  playwright install chromium\n"
-    "Uske baad Blanc browser khol payega. Tab tak web_search aur "
-    "fetch_url_text bina Playwright ke chalte rahenge."
+    "After that, Blanc will be able to open a browser. Until then, web_search and "
+    "fetch_url_text will keep working without Playwright."
 )
 
 
 def _default_opener(url):
-    """URL khol ke text wapas karta hai (utf-8, errors ignore)."""
+    """Open a URL and return its text (utf-8, errors ignored)."""
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     with urllib.request.urlopen(request, timeout=20) as response:
         raw = response.read()
@@ -47,7 +47,7 @@ def _clean_text(value):
 
 
 def _decode_ddg_url(href):
-    """DuckDuckGo redirect (//duckduckgo.com/l/?uddg=...) ko asal URL me badlo."""
+    """Convert a DuckDuckGo redirect (//duckduckgo.com/l/?uddg=...) to the real URL."""
     href = _html.unescape((href or "").strip())
     if not href:
         return ""
@@ -61,15 +61,15 @@ def _decode_ddg_url(href):
 
 
 def parse_duckduckgo_html(html_text):
-    """DuckDuckGo html endpoint ke page se results nikalo.
+    """Extract results from a DuckDuckGo HTML endpoint page.
 
-    Wapas: list of dicts {title, url, snippet}
+    Returns: list of dicts {title, url, snippet}
     """
     if not html_text:
         return []
     results = []
 
-    # Har result block: result__a anchor + uske baad wala result__snippet.
+    # Each result block: a result__a anchor plus the following result__snippet.
     anchor_pattern = re.compile(
         r'<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>'
         r'|<a[^>]*href="([^"]+)"[^>]*class="[^"]*result__a[^"]*"[^>]*>(.*?)</a>',
@@ -90,7 +90,7 @@ def parse_duckduckgo_html(html_text):
         if not title or not url:
             continue
         snippet = ""
-        # Anchor ke baad aane wala pehla snippet, agle anchor se pehle wala.
+        # The first snippet after the anchor, before the next anchor.
         next_start = anchors[index + 1].start() if index + 1 < len(anchors) else len(html_text)
         for snip in snippets:
             if match.end() <= snip.start() < next_start:
@@ -101,10 +101,10 @@ def parse_duckduckgo_html(html_text):
 
 
 def web_search(query, max_results=5, opener=None):
-    """DuckDuckGo se keyless web search. Kabhi raise nahi karta."""
+    """Keyless web search via DuckDuckGo. Never raises."""
     query = (query or "").strip()
     if not query:
-        return "Search ke liye kuch likho to sahi. Query khaali hai."
+        return "Please enter something to search for. The query is empty."
     try:
         max_results = max(1, int(max_results))
     except Exception:
@@ -115,16 +115,16 @@ def web_search(query, max_results=5, opener=None):
         page = fetch(url)
     except Exception as exc:
         return (
-            f"Web search nahi ho paya. Internet check karo ya thodi der baad try karo. "
+            f"Web search failed. Check your internet connection or try again shortly. "
             f"(error: {exc})"
         )
     try:
         results = parse_duckduckgo_html(page)[:max_results]
     except Exception as exc:
-        return f"Search results padh nahi paya. (error: {exc})"
+        return f"Could not read the search results. (error: {exc})"
     if not results:
-        return f"'{query}' ke liye koi result nahi mila. Kuch aur shabdon me try karo."
-    lines = [f"'{query}' ke search results:"]
+        return f"No results found for '{query}'. Try different search terms."
+    lines = [f"Search results for '{query}':"]
     for i, result in enumerate(results, 1):
         lines.append(f"\n{i}. {result['title']}")
         lines.append(f"   {result['url']}")
@@ -171,7 +171,7 @@ class _PageExtractor(HTMLParser):
 
 
 def extract_page(raw_html):
-    """Raw HTML se (title, text) nikalo. Script/style hat jata hai."""
+    """Extract (title, text) from raw HTML. Script/style content is removed."""
     if not raw_html:
         return ("", "")
     parser = _PageExtractor()
@@ -179,7 +179,7 @@ def extract_page(raw_html):
         parser.feed(raw_html)
         parser.close()
     except Exception:
-        # Parser fail ho to simple regex fallback.
+        # Simple regex fallback if the parser fails.
         title_match = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.I | re.S)
         title = _clean_text(title_match.group(1)) if title_match else ""
         without = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
@@ -194,32 +194,32 @@ def extract_page(raw_html):
 
 
 def fetch_url_text(url, opener=None):
-    """Kisi http/https page ka title + text lao. Kabhi raise nahi karta."""
+    """Fetch the title and text of an http/https page. Never raises."""
     url = (url or "").strip()
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return "Sirf http:// ya https:// wala sahi URL do. Ye URL nahi chalega."
+        return "Please provide a valid http:// or https:// URL. This URL will not work."
     fetch = opener or _default_opener
     try:
         page = fetch(url)
     except Exception as exc:
-        return f"Page khul nahi paya: {url}\nInternet ya URL check karo. (error: {exc})"
+        return f"Could not open the page: {url}\nCheck your internet connection or the URL. (error: {exc})"
     title, text = extract_page(page)
     if len(text) > _MAX_TEXT_CHARS:
-        text = text[:_MAX_TEXT_CHARS].rstrip() + "\n\n... (aage ka text kata gaya hai)"
+        text = text[:_MAX_TEXT_CHARS].rstrip() + "\n\n... (remaining text truncated)"
     if not text:
-        text = "(page par padhne layak text nahi mila)"
-    return f"Title: {title or '(bina title)'}\n\n{text}"
+        text = "(no readable text found on the page)"
+    return f"Title: {title or '(no title)'}\n\n{text}"
 
 
 class BrowserAutomation:
-    """Optional Playwright browser. Persistent profile se login session bacha rehta hai.
+    """Optional Playwright browser. A persistent profile preserves the login session.
 
-    Playwright na ho to har method install instructions deta hai, raise nahi karta.
-    gate: ApprovalGate jaisa object jisme request(description) -> bool ho.
+    Without Playwright, every method returns install instructions instead of raising.
+    gate: an ApprovalGate-like object with request(description) -> bool.
     """
 
-    # Tests is flag ko False karke missing-playwright wala rasta check kar sakte hain.
+    # Tests can set this flag to False to exercise the missing-Playwright path.
     _force_unavailable = False
 
     def __init__(self, profile_dir, gate=None):
@@ -230,7 +230,7 @@ class BrowserAutomation:
         self._page = None
 
     def available(self):
-        """Playwright installed hai ya nahi."""
+        """Whether Playwright is installed."""
         if self._force_unavailable:
             return False
         try:
@@ -240,7 +240,7 @@ class BrowserAutomation:
         return True
 
     def _ensure_page(self):
-        """Page taiyaar karo. (page, error_string) wapas karta hai."""
+        """Prepare the page. Returns (page, error_string)."""
         if not self.available():
             return None, PLAYWRIGHT_MISSING
         if self._page is not None:
@@ -259,23 +259,23 @@ class BrowserAutomation:
         except Exception as exc:
             self.close()
             return None, (
-                f"Browser khul nahi paya. (error: {exc})\n"
-                "Agar Chromium download nahi hua hai to chalao: playwright install chromium"
+                f"Could not open the browser. (error: {exc})\n"
+                "If Chromium has not been downloaded yet, run: playwright install chromium"
             )
 
     def open(self, url):
         url = (url or "").strip()
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            return "Sirf http:// ya https:// wala sahi URL do."
+            return "Please provide a valid http:// or https:// URL."
         page, error = self._ensure_page()
         if error:
             return error
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            return f"Page khul gaya: {page.title()} ({page.url})"
+            return f"Page opened: {page.title()} ({page.url})"
         except Exception as exc:
-            return f"Page khul nahi paya: {url} (error: {exc})"
+            return f"Could not open the page: {url} (error: {exc})"
 
     def read_text(self):
         page, error = self._ensure_page()
@@ -285,11 +285,11 @@ class BrowserAutomation:
             text = page.inner_text("body")
             title = page.title()
         except Exception as exc:
-            return f"Page ka text padh nahi paya. (error: {exc})"
+            return f"Could not read the page text. (error: {exc})"
         text = (text or "").strip()
         if len(text) > _MAX_TEXT_CHARS:
-            text = text[:_MAX_TEXT_CHARS].rstrip() + "\n\n... (aage ka text kata gaya hai)"
-        return f"Title: {title or '(bina title)'}\n\n{text or '(khaali page)'}"
+            text = text[:_MAX_TEXT_CHARS].rstrip() + "\n\n... (remaining text truncated)"
+        return f"Title: {title or '(no title)'}\n\n{text or '(empty page)'}"
 
     def click(self, selector):
         page, error = self._ensure_page()
@@ -297,9 +297,9 @@ class BrowserAutomation:
             return error
         try:
             page.click(selector, timeout=10000)
-            return f"Click ho gaya: {selector} (ab page: {page.url})"
+            return f"Clicked: {selector} (current page: {page.url})"
         except Exception as exc:
-            return f"Click nahi ho paya: {selector} (error: {exc})"
+            return f"Click failed: {selector} (error: {exc})"
 
     def fill(self, selector, text):
         page, error = self._ensure_page()
@@ -307,16 +307,16 @@ class BrowserAutomation:
             return error
         try:
             page.fill(selector, text, timeout=10000)
-            return f"Bhar diya: {selector}"
+            return f"Filled: {selector}"
         except Exception as exc:
-            return f"Field bhar nahi paya: {selector} (error: {exc})"
+            return f"Could not fill the field: {selector} (error: {exc})"
 
     def submit(self, selector):
-        """Form submit / final button - pehle approval, phir click."""
+        """Form submit / final button - approval first, then click."""
         if self.gate is None or not self.gate.request(
-            f"Browser me submit/click karna hai: {selector}"
+            f"Submit/click in the browser: {selector}"
         ):
-            return "Submit rok diya gaya - approval nahi mila. Kuch bheja nahi gaya."
+            return "Submit cancelled - approval was not granted. Nothing was sent."
         return self.click(selector)
 
     def screenshot(self, path):
@@ -328,9 +328,9 @@ class BrowserAutomation:
             if target.parent and str(target.parent) not in ("", "."):
                 target.parent.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(target))
-            return f"Screenshot save ho gaya: {target}"
+            return f"Screenshot saved: {target}"
         except Exception as exc:
-            return f"Screenshot nahi ban paya. (error: {exc})"
+            return f"Could not take the screenshot. (error: {exc})"
 
     def close(self):
         try:
@@ -346,4 +346,4 @@ class BrowserAutomation:
         self._context = None
         self._page = None
         self._playwright = None
-        return "Browser band ho gaya."
+        return "Browser closed."

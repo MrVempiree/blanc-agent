@@ -195,7 +195,7 @@ class TestConnectorTest(unittest.TestCase):
     def test_auth_none_ok(self):
         result = bc.test_connector("weather", {})
         self.assertTrue(result["ok"])
-        self.assertIn("key nahi chahiye", result["message"])
+        self.assertIn("needs no key", result["message"])
 
     def test_missing_fields(self):
         result = bc.test_connector("github", {})
@@ -209,7 +209,7 @@ class TestConnectorTest(unittest.TestCase):
         result = bc.test_connector("gmail", env)
         self.assertFalse(result["ok"])
         self.assertTrue(result["configured"])
-        self.assertIn("live test is connector ke tool se hoga",
+        self.assertIn("live test runs through this connector's tool",
                       result["message"])
         self.assertNotIn(SECRET, json.dumps(result))
 
@@ -279,7 +279,7 @@ class TestConnectorTest(unittest.TestCase):
         self.assertEqual(entry["status"], "configured")
         result = bc.test_connector("google_calendar", env)
         self.assertTrue(result["configured"])
-        self.assertIn("tool se hoga", result["message"])
+        self.assertIn("live test runs through", result["message"])
 
     def test_unknown_connector(self):
         result = bc.test_connector("nahi_hai", {})
@@ -386,7 +386,7 @@ class CustomConnectorTest(unittest.TestCase):
                 transport=transport)
             self.assertFalse(result["ok"])
             self.assertTrue(result["blocked"])
-            self.assertIn("Approval nahi mila", result["message"])
+            self.assertIn("Approval was not given", result["message"])
         self.assertEqual(calls, [])  # transport kabhi call nahi hua
 
     def test_post_approved_goes_and_secret_scrubbed(self):

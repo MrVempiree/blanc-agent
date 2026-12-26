@@ -1,4 +1,4 @@
-"""Blanc parallel sub-agents: kai chhote kaam ek saath chalao."""
+"""Blanc parallel sub-agents: run several small tasks at the same time."""
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -12,21 +12,21 @@ def run_parallel(tasks, agent_factory, max_workers=4):
             agent = agent_factory()
             result = agent.run(task)
             return {"task": task, "result": result, "error": None}
-        except Exception as e:  # per-task error, baaki chalte rahenge
+        except Exception as e:  # per-task error; the rest keep running
             return {"task": task, "result": None, "error": str(e)}
 
     with ThreadPoolExecutor(max_workers=max(1, max_workers)) as ex:
-        return list(ex.map(_run, tasks))  # map order banaye rakhta hai
+        return list(ex.map(_run, tasks))  # map preserves order
 
 
 def merge_results(results):
-    lines = [f"Saare subtask ho gaye ({len(results)} kaam):", ""]
+    lines = [f"All subtasks are complete ({len(results)} tasks):", ""]
     for i, r in enumerate(results, 1):
-        lines.append(f"{i}. Kaam: {r.get('task')}")
+        lines.append(f"{i}. Task: {r.get('task')}")
         if r.get("error"):
-            lines.append(f"   Galti hui: {r['error']}")
+            lines.append(f"   Error: {r['error']}")
         else:
-            lines.append(f"   Jawab: {r.get('result')}")
+            lines.append(f"   Result: {r.get('result')}")
     return "\n".join(lines)
 
 

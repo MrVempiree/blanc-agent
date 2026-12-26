@@ -37,13 +37,13 @@ class TestMemoryCorrection(IntegrationBase):
         self.tools.save_memory("Lavish ko chai pasand hai", "preference")
         found = self.memory.search_memory("chai")
         mid = found[0]["id"]
-        self.assertIn("sudhar di", self.tools.correct_memory(mid, "Lavish ko coffee pasand hai"))
+        self.assertIn("corrected", self.tools.correct_memory(mid, "Lavish ko coffee pasand hai"))
         self.assertIn("coffee", self.tools.search_memory("coffee"))
-        self.assertIn("bhool gaya", self.tools.forget_memory(mid))
-        self.assertIn("koi memory nahi mili", self.tools.search_memory("coffee"))
+        self.assertIn("forgotten", self.tools.forget_memory(mid))
+        self.assertIn("No memory found", self.tools.search_memory("coffee"))
 
     def test_forget_missing_id(self):
-        self.assertIn("mili hi nahi", self.tools.forget_memory(9999))
+        self.assertIn("not found", self.tools.forget_memory(9999))
 
 
 class TestGoalProgress(IntegrationBase):
@@ -84,28 +84,28 @@ class TestConnectorsGracefulWithoutKeys(IntegrationBase):
 class TestSchedulerTools(IntegrationBase):
     def test_schedule_and_list(self):
         result = self.tools.schedule_task("Subah report", "2026-12-19 08:00", recurrence="daily", kind="report")
-        self.assertIn("save ho gaya", result)
+        self.assertIn("Scheduled task saved", result)
         self.assertIn("Subah report", self.tools.list_scheduled())
 
     def test_add_watch(self):
         result = self.tools.add_watch("https://example.com", "price")
-        self.assertIn("Watch lag gaya", result)
+        self.assertIn("Watch set", result)
 
 
 class TestDocumentTools(IntegrationBase):
     def test_create_report_and_pdf(self):
         result = self.tools.create_report("report.html", "Test Report", "# Heading\n\n**bold** baat")
-        self.assertIn("ban gayi", result)
+        self.assertIn("created", result)
         self.assertTrue((self.tools.workspace / "report.html").exists())
         result = self.tools.create_pdf("report.pdf", "Test", "Radhe Radhe bro")
-        self.assertIn("ban gayi", result)
+        self.assertIn("created", result)
         data = (self.tools.workspace / "report.pdf").read_bytes()
         self.assertTrue(data.startswith(b"%PDF"))
 
     def test_create_csv_slides_dashboard(self):
-        self.assertIn("ban gayi", self.tools.create_csv("data.csv", [["naam", "count"], ["bug", "5"]]))
-        self.assertIn("ban gayi", self.tools.create_slides("deck.html", "Deck", [["Pehli", "baat"]]))
-        self.assertIn("ban gaya", self.tools.create_dashboard("dash.html", "Dash", [["Bugs", "5"]]))
+        self.assertIn("CSV created", self.tools.create_csv("data.csv", [["naam", "count"], ["bug", "5"]]))
+        self.assertIn("Slides created", self.tools.create_slides("deck.html", "Deck", [["Pehli", "baat"]]))
+        self.assertIn("Dashboard created", self.tools.create_dashboard("dash.html", "Dash", [["Bugs", "5"]]))
 
 
 class TestRestrictedSubagent(IntegrationBase):
@@ -116,7 +116,7 @@ class TestRestrictedSubagent(IntegrationBase):
 
         agent = BlancAgent(FakeBrain(), self.tools, self.memory, verbose=False,
                            allowed_tools=["read_file"])
-        self.assertIn("allowed nahi", agent.execute_tool("gmail_send", {"to": "a@b.c", "subject": "x", "body": "y"}))
+        self.assertIn("not allowed", agent.execute_tool("gmail_send", {"to": "a@b.c", "subject": "x", "body": "y"}))
         schemas = [t["function"]["name"] for t in agent.tool_schemas()]
         self.assertEqual(schemas, ["read_file"])
 

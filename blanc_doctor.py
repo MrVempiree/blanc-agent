@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Blanc doctor - setup sahi hai ya nahi, ek nazar me bata deta hai.
+"""Blanc doctor - shows at a glance whether the setup is correct.
 
 Usage (parent wiring):
     import blanc_doctor
-    checks = blanc_doctor.doctor(env, BASE_DIR)   # env = load_env() ke baad ka dict
+    checks = blanc_doctor.doctor(env, BASE_DIR)   # env = the dict after load_env()
     print(blanc_doctor.format_report(checks))
 
-Ya seedha terminal se:
+Or directly from the terminal:
     python blanc_doctor.py
 
-SECURITY: Ye module kabhi bhi kisi key/token/password ki VALUE nahi dikhata.
-Sirf itna batata hai ki cheez configured hai ya nahi, aur missing hai to
-kis naam ki line .env me daalni hai. Naam batana safe hai, value nahi.
+SECURITY: This module never shows the VALUE of any key, token, or password.
+It only reports whether something is configured and, if it is missing,
+which named line to add to .env. Showing names is safe; values are not.
 """
 import importlib.util
 import os
@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-# (display naam, zaroori env naam ki list) - sab bhare hon tabhi configured.
+# (display name, list of required env names) - configured only if all are set.
 PROVIDERS = [
     ("Gemini", ["GEMINI_API_KEY"]),
     ("Groq", ["GROQ_API_KEY"]),
@@ -42,16 +42,16 @@ CONNECTORS = [
      "WHATSAPP_VERIFY_TOKEN", "WHATSAPP_ALLOWED_NUMBERS"]),
 ]
 
-# Google OAuth client ke naam dono style me chal sakte hain.
+# Google OAuth client names are accepted in either style.
 OAUTH_CLIENT_NAMES = [
     ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
     ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
 ]
 
 OPTIONAL_DEPS = [
-    ("playwright", "browser automation ke liye"),
-    ("edge_tts", "achhi awaaz / voice reply ke liye"),
-    ("reportlab", "PDF banane ke liye"),
+    ("playwright", "for browser automation"),
+    ("edge_tts", "for high-quality voice replies"),
+    ("reportlab", "for creating PDFs"),
 ]
 
 
@@ -62,12 +62,12 @@ def _has(env, name):
 def _configured_check(env, label, names, kind):
     missing = [n for n in names if not _has(env, n)]
     if not missing:
-        return (f"{kind}: {label}", True, "configured hai bro, ready hai.")
+        return (f"{kind}: {label}", True, "configured and ready.")
     return (
         f"{kind}: {label}",
         False,
-        "configured nahi hai. .env me ye line daalo: " + ", ".join(missing)
-        + " (value khud daalna, kisi ko bhejna mat).",
+        "not configured. Add this line to .env: " + ", ".join(missing)
+        + " (enter the value yourself; do not send it to anyone).",
     )
 
 
@@ -82,52 +82,52 @@ def _workspace_check(base_dir):
             os.close(fd)
             os.unlink(tmp)
         return ("Workspace folder", True,
-                "workspace folder me file ban aur mit sakti hai, sab theek hai.")
+                "files can be created and deleted in the workspace folder; all good.")
     except Exception as exc:
         return ("Workspace folder", False,
-                f"workspace folder me likh nahi pa raha ({type(exc).__name__}). "
-                "Folder ki permission check karo bro.")
+                f"cannot write to the workspace folder ({type(exc).__name__}). "
+                "Check the folder permissions.")
 
 
 def _db_check(base_dir):
     db_path = Path(base_dir) / "blanc_memory.db"
     if not db_path.exists():
-        # Abhi db nahi bani - parent folder likhne layak hai to pehle run par ban jayegi.
+        # The DB does not exist yet - if the parent folder is writable, the first run creates it.
         if os.access(str(base_dir), os.W_OK):
             return ("Memory database (SQLite)", True,
-                    "db abhi nahi bani hai, pehle run par khud ban jayegi.")
+                    "the database has not been created yet; it will be created on the first run.")
         return ("Memory database (SQLite)", False,
-                "db nahi hai aur folder me likhne ki permission bhi nahi hai bro.")
+                "the database does not exist and the folder is not writable either.")
     try:
         conn = sqlite3.connect(str(db_path))
         try:
-            # TEMP table connection ke saath hi mit jati hai, asli data ko haath nahi lagta.
+            # The TEMP table is dropped with the connection; real data is untouched.
             conn.execute("CREATE TEMP TABLE _blanc_doctor_check(x INTEGER)")
             conn.execute("INSERT INTO _blanc_doctor_check VALUES(1)")
             conn.execute("DROP TABLE _blanc_doctor_check")
         finally:
             conn.close()
         return ("Memory database (SQLite)", True,
-                "db khul rahi hai aur usme likha bhi ja sakta hai.")
+                "the database opens and is writable.")
     except Exception as exc:
         return ("Memory database (SQLite)", False,
-                f"db khul/likh nahi rahi ({type(exc).__name__}). "
-                "File band karke dobara try karo, ya backup se restore karo bro.")
+                f"the database cannot be opened or written to ({type(exc).__name__}). "
+                "Close the file and try again, or restore from a backup.")
 
 
 def _catalog_checks(env, base_dir):
-    """Connectors catalog ki haalat: counts + chal rahe connectors ke naam.
+    """Connectors catalog status: counts plus the names of active connectors.
 
-    Sirf naam aur ginti aati hai — kisi secret ki value kabhi nahi.
-    Catalog module missing ho to saaf bol do, crash kabhi nahi.
+    Only names and counts are reported — never any secret value.
+    If the catalog module is missing, say so clearly; never crash.
     """
     try:
         import blanc_catalog
     except Exception:
         return [(
             "Connectors catalog", False,
-            "catalog module nahi mila bro — Connectors page ki poori list "
-            "nahi dikhegi. blanc_catalog.py file Blanc ke folder me rakho.",
+            "catalog module not found — the full list on the Connectors page "
+            "will not be shown. Place the blanc_catalog.py file in the Blanc folder.",
         )]
     store_path = Path(base_dir) / "custom_connectors.json"
     try:
@@ -138,8 +138,8 @@ def _catalog_checks(env, base_dir):
     except Exception as exc:
         return [(
             "Connectors catalog", False,
-            f"catalog summary nahi mili bro ({type(exc).__name__}). "
-            "Connectors page kholkar dekho, wahan status dikhega.",
+            f"could not get the catalog summary ({type(exc).__name__}). "
+            "Open the Connectors page to see the status there.",
         )]
     counts = {}
     names = []
@@ -150,19 +150,19 @@ def _catalog_checks(env, base_dir):
                     "configured", "ready"):
                 label = str(item.get("name") or item.get("id") or "")
                 if item.get("enabled") is False:
-                    label += " (band hai)"
+                    label += " (disabled)"
                 if label:
                     names.append(label)
     total = counts.get("total", len(names))
     detail = (
-        f"kul {total} connectors — ready {counts.get('ready', 0)} "
-        f"(bina key wale), configured {counts.get('configured', 0)}, "
-        f"setup baki {counts.get('not_configured', 0)}. "
+        f"{total} connectors in total — ready {counts.get('ready', 0)} "
+        f"(no key needed), configured {counts.get('configured', 0)}, "
+        f"setup pending {counts.get('not_configured', 0)}. "
     )
-    detail += ("Chal rahe hain: " + ", ".join(names) + ". ") if names else \
-        "Abhi koi connector chal nahi raha bro. "
-    detail += ("Naya jodna hai to web app ke Connectors page par jaao — "
-               "wahi fields bharne hain, secret chat me kabhi mat bhejna.")
+    detail += ("Active: " + ", ".join(names) + ". ") if names else \
+        "No connector is active yet. "
+    detail += ("To add a new one, go to the Connectors page in the web app — "
+               "fill in the fields there; never send a secret in chat.")
     checks = [("Connectors catalog", True, detail)]
     try:
         customs = blanc_catalog.list_custom_connectors(str(store_path)) or []
@@ -173,21 +173,21 @@ def _catalog_checks(env, base_dir):
     checks.append((
         "Custom connectors",
         True,
-        (f"{len(custom_names)} custom connector bane hain: "
-         + ", ".join(custom_names) + ". Secret masked hi rehta hai.")
+        (f"{len(custom_names)} custom connector(s) created: "
+         + ", ".join(custom_names) + ". Secrets always stay masked.")
         if custom_names else
-        "abhi koi custom connector nahi bana bro. Apni API jodni hai to "
-        "Connectors page ke Custom Connector builder se banao.",
+        "no custom connector has been created yet. To connect your own API, "
+        "use the Custom Connector builder on the Connectors page.",
     ))
     return checks
 
 
 def doctor(env, base_dir):
-    """Saare checks chalao. Return: list of (name, ok, detail_hinglish).
+    """Run all checks. Returns a list of (name, ok, detail).
 
-    env: dict (load_env() ke baad wala, ya dict(os.environ)).
-    base_dir: Blanc ka folder (jahan blanc.py aur .env hain).
-    Kisi bhi detail me secret ki value kabhi nahi aati.
+    env: dict (after load_env(), or dict(os.environ)).
+    base_dir: the Blanc folder (where blanc.py and .env live).
+    No detail ever contains a secret value.
     """
     env = env or {}
     base_dir = Path(base_dir) if base_dir else Path.cwd()
@@ -197,18 +197,18 @@ def doctor(env, base_dir):
     checks.append((
         "Python version",
         version >= (3, 9),
-        f"Python {version.major}.{version.minor}.{version.micro} chal raha hai"
-        + (" - theek hai bro." if version >= (3, 9)
-           else " - purana hai bro, python.org se naya wala install karo (3.9 ya upar)."),
+        f"Python {version.major}.{version.minor}.{version.micro} is running"
+        + (" - OK." if version >= (3, 9)
+           else " - this is outdated; install a newer version from python.org (3.9 or above)."),
     ))
 
     env_file = base_dir / ".env"
     checks.append((
         ".env file",
         env_file.is_file(),
-        ".env file mil gayi, keys wahi se aayengi." if env_file.is_file()
-        else ".env file nahi mili bro. .env.example ko copy karke naam .env rakho "
-             "aur apni key usme daalo (setup.bat ye khud kar deta hai).",
+        ".env file found; keys will be loaded from it." if env_file.is_file()
+        else ".env file not found. Copy .env.example, rename it to .env, "
+             "and add your key to it (setup.bat does this automatically).",
     ))
 
     for label, names in PROVIDERS:
@@ -216,22 +216,22 @@ def doctor(env, base_dir):
 
     any_provider = any(all(_has(env, n) for n in names) for _, names in PROVIDERS)
     checks.append((
-        "Kam se kam ek AI provider",
+        "At least one AI provider",
         any_provider,
-        "ek ya zyada provider ready hai, Blanc soch sakega." if any_provider
-        else "koi provider ready nahi hai bro - bina key Blanc jawab nahi de payega. "
-             "Gemini ya Groq ki free key .env me daalo.",
+        "one or more providers are ready; Blanc can respond." if any_provider
+        else "no provider is ready - without a key, Blanc cannot respond. "
+             "Add a free Gemini or Groq key to .env.",
     ))
 
-    for module, kaam in OPTIONAL_DEPS:
+    for module, purpose in OPTIONAL_DEPS:
         present = importlib.util.find_spec(module) is not None
         checks.append((
             f"Optional: {module}",
             present,
-            f"installed hai, {kaam} ready hai." if present
-            else f"installed nahi hai ({kaam} chahiye hota hai). "
-                 "Ye optional hai bro, bina iske bhi Blanc chalega. "
-                 "Chahiye ho to setup.bat dobara chalao ya pip se install karo.",
+            f"installed; ready {purpose}." if present
+            else f"not installed (needed {purpose}). "
+                 "This is optional; Blanc works without it. "
+                 "If you need it, run setup.bat again or install it with pip.",
         ))
 
     for label, names in CONNECTORS:
@@ -241,11 +241,11 @@ def doctor(env, base_dir):
     checks.append((
         "Connector: Google OAuth client",
         oauth_ok,
-        "configured hai bro, ready hai." if oauth_ok
-        else "configured nahi hai. .env me GOOGLE_CLIENT_ID aur "
-             "GOOGLE_CLIENT_SECRET daalo (Google Cloud Console se milenge, "
-             "setup CONNECTORS.md me hai). "
-             "Ye sirf Drive/Calendar ke asal API access ke liye hai, optional hai.",
+        "configured and ready." if oauth_ok
+        else "not configured. Add GOOGLE_CLIENT_ID and "
+             "GOOGLE_CLIENT_SECRET to .env (available from Google Cloud Console; "
+             "setup is documented in CONNECTORS.md). "
+             "This is only for real Drive/Calendar API access and is optional.",
     ))
 
     full = str((env or {}).get("BLANC_FULL_PERMISSION", "") or "").strip().lower() \
@@ -253,32 +253,32 @@ def doctor(env, base_dir):
     checks.append((
         "Full Permission Mode",
         not full,
-        "ON hai bro — sensitive kaam bina poochhe auto-approve hoga aur "
-        "workspace/audit_log.jsonl me likha jayega. Hard lines (disk "
-        "format/wipe, govt/IIT, Shopify, real trading, secret bahar "
-        "bhejna) phir bhi blocked rahengi. Band karna hai to web app "
-        "Settings se toggle off karo."
+        "ON — sensitive actions will be auto-approved without asking and "
+        "logged to workspace/audit_log.jsonl. Hard limits (disk "
+        "format/wipe, government/IIT, Shopify, real trading, sending secrets "
+        "out) remain blocked. To turn it off, use the toggle in the web app "
+        "Settings."
         if full else
-        "band hai (default, surakshit) — sensitive kaam pehle approval "
-        "mangega. Chalu karna hai to web app Settings me toggle hai.",
+        "off (default, safe) — sensitive actions ask for approval first. "
+        "To enable it, use the toggle in the web app Settings.",
     ))
 
     checks.append((
         "Voice Call (web app)",
         True,
-        "browser ki awaaz se bina key ke chalegi bro — web app ka Voice "
-        "Call panel kholo, Chrome/Edge me mic permission do. Phone/LAN "
-        "par mic ke liye HTTPS lagega (localhost par chalega).",
+        "works with the browser voice, no key needed — open the Voice "
+        "Call panel in the web app and allow microphone access in Chrome/Edge. "
+        "Microphone access over phone/LAN requires HTTPS (localhost works).",
     ))
     whisper_ok = _has(env, "WHISPER_API_KEY") or _has(env, "OPENAI_API_KEY")
     checks.append((
-        "Voice note sunna (Whisper)",
+        "Voice note transcription (Whisper)",
         whisper_ok,
-        "configured hai bro — Telegram/WhatsApp voice note samajh aayega."
+        "configured — Telegram/WhatsApp voice notes will be understood."
         if whisper_ok else
-        "configured nahi hai. .env me WHISPER_API_KEY daalo (ya "
-        "OPENAI_API_KEY chalegi) tab bot voice note sunega; bina iske "
-        "bot text bhejne ko bolega. Voice call iske bina bhi chalegi.",
+        "not configured. Add WHISPER_API_KEY to .env (or "
+        "OPENAI_API_KEY also works) so the bot can transcribe voice notes; without it, "
+        "the bot will ask for text instead. Voice calls still work without it.",
     ))
 
     checks.extend(_catalog_checks(env, base_dir))
@@ -289,8 +289,8 @@ def doctor(env, base_dir):
 
 
 def format_report(checks):
-    """Checks ko Hinglish report me badlo. [OK] = sahi, [--] = dhyaan do."""
-    lines = ["Blanc doctor report bro:", ""]
+    """Format checks as a report. [OK] = fine, [--] = needs attention."""
+    lines = ["Blanc doctor report:", ""]
     ok_count = 0
     for name, ok, detail in checks:
         mark = "[OK]" if ok else "[--]"
@@ -299,9 +299,9 @@ def format_report(checks):
         lines.append(f"{mark} {name}: {detail}")
     lines.append("")
     lines.append(f"Total: {ok_count}/{len(checks)} checks pass.")
-    lines.append("Note: kuch checks optional hain (connector/optional wale) - "
-                 "wo na hon to bhi Blanc ka core kaam chalega. "
-                 "Asli zaroori hai: Python, .env, aur kam se kam ek AI provider.")
+    lines.append("Note: some checks are optional (connector/optional ones) - "
+                 "Blanc core features work even without them. "
+                 "The essentials are: Python, .env, and at least one AI provider.")
     return "\n".join(lines)
 
 

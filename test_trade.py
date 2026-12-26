@@ -106,7 +106,7 @@ class TestSignal(unittest.TestCase):
         result = scalping_signal(make_candles([100.0] * 10))
         self.assertEqual(result["signal"], "HOLD")
         self.assertIsNone(result["ema_fast"])
-        self.assertIn("Data kam hai", result["reasons"][0])
+        self.assertIn("Not enough data", result["reasons"][0])
 
 
 class TestKrakenParsing(unittest.TestCase):
@@ -155,7 +155,7 @@ class TestKrakenParsing(unittest.TestCase):
 
         with self.assertRaises(TradeError) as ctx:
             fetch_ticker("BTC", transport=boom)
-        self.assertIn("net check karo", str(ctx.exception))
+        self.assertIn("check your connection", str(ctx.exception))
 
     def test_bad_coin_and_interval(self):
         with self.assertRaises(TradeError):
@@ -215,7 +215,7 @@ class TestPaperPortfolio(TraderTestCase):
     def test_insufficient_cash_blocked(self):
         with self.assertRaises(TradeError) as ctx:
             self.trader.paper_buy("BTC", 100001, price_usd=100)
-        self.assertIn("cash kam hai", str(ctx.exception))
+        self.assertIn("Not enough paper cash", str(ctx.exception))
         # Balance negative nahi gaya, trade record bhi nahi bana.
         self.assertEqual(self.trader.portfolio_report({})["cash_inr"], 100000.0)
         self.assertEqual(self.trader.trade_history(), [])
@@ -224,7 +224,7 @@ class TestPaperPortfolio(TraderTestCase):
         self.trader.paper_buy("BTC", 10000, price_usd=100)
         with self.assertRaises(TradeError) as ctx:
             self.trader.paper_sell("BTC", 1.0, price_usd=100)  # paas 0.999 hai
-        self.assertIn("paas nahi hai", str(ctx.exception))
+        self.assertIn("do not hold that much", str(ctx.exception))
         with self.assertRaises(TradeError):
             self.trader.paper_sell("SOL", "all", price_usd=100)  # hai hi nahi
 
@@ -318,28 +318,28 @@ class TestToolStrings(unittest.TestCase):
 
     def test_buy_sell_report_history_strings(self):
         buy_text = self.trader.buy("BTC", 10000)  # live fake price $100,000
-        self.assertIn("Paper BUY ho gaya", buy_text)
-        self.assertIn("nakli paisa", buy_text)
+        self.assertIn("Paper BUY complete", buy_text)
+        self.assertIn("fictional money", buy_text)
         report_text = self.trader.report()
         self.assertIn("Paper portfolio", report_text)
         self.assertIn("BTC:", report_text)
         sell_text = self.trader.sell("BTC", "all")
-        self.assertIn("Paper SELL ho gaya", sell_text)
+        self.assertIn("Paper SELL complete", sell_text)
         history_text = self.trader.history()
         self.assertIn("SELL", history_text)
         self.assertIn("BUY", history_text)
 
     def test_tool_errors_are_strings_not_crashes(self):
-        self.assertIn("supported nahi", self.trader.price("SHIB"))
-        self.assertIn("cash kam hai", self.trader.buy("BTC", 999999999))
-        self.assertIn("hai hi nahi", self.trader.sell("BTC", "all"))
-        self.assertIn("koi paper trade nahi", self.trader.history())
+        self.assertIn("is not supported", self.trader.price("SHIB"))
+        self.assertIn("Not enough paper cash", self.trader.buy("BTC", 999999999))
+        self.assertIn("do not hold any", self.trader.sell("BTC", "all"))
+        self.assertIn("No paper trades yet", self.trader.history())
 
     def test_signal_string(self):
         text = self.trader.signal("BTC")  # fake OHLC me sirf 2 candles
         self.assertIn("HOLD", text)
-        self.assertIn("Data kam hai", text)
-        self.assertIn("auto trade nahi hoga", text)
+        self.assertIn("Not enough data", text)
+        self.assertIn("no auto-trading", text)
 
 
 class TestPaperOnlyGuard(unittest.TestCase):
@@ -347,7 +347,7 @@ class TestPaperOnlyGuard(unittest.TestCase):
         self.assertTrue(PAPER_ONLY)
         text = real_trade_blocked("BTC", 10000)
         self.assertIn("paper", text.lower())
-        self.assertIn("nahi karega", text)
+        self.assertIn("will not trade with real money", text)
 
     def test_broker_key_in_env_blocked(self):
         with self.assertRaises(TradeError):

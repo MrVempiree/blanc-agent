@@ -104,10 +104,10 @@ class TestDuckDuckGo(unittest.TestCase):
             raise OSError("network band hai")
 
         out = web_search("kuch bhi", opener=boom)
-        self.assertIn("nahi ho paya", out)
+        self.assertIn("failed", out)
 
     def test_web_search_empty_query(self):
-        self.assertIn("khaali", web_search("   "))
+        self.assertIn("empty", web_search("   "))
 
 
 class TestExtractPage(unittest.TestCase):
@@ -142,7 +142,7 @@ class TestExtractPage(unittest.TestCase):
         def boom(url):
             raise OSError("down")
 
-        self.assertIn("khul nahi paya", fetch_url_text("https://example.com", opener=boom))
+        self.assertIn("Could not open", fetch_url_text("https://example.com", opener=boom))
 
 
 class TestBrowserAutomationMissing(unittest.TestCase):
@@ -168,14 +168,14 @@ class TestBrowserAutomationMissing(unittest.TestCase):
         browser = BrowserAutomation("profile-test", gate=FakeGate(False))
         browser._force_unavailable = True
         out = browser.submit("#submit")
-        self.assertIn("approval nahi mila", out)
+        self.assertIn("approval was not granted", out)
 
     def test_submit_approved_but_no_playwright(self):
         out = self.browser.submit("#submit")
         self.assertIn("pip install playwright", out)
 
     def test_close_safe(self):
-        self.assertIn("band", self.browser.close())
+        self.assertIn("closed", self.browser.close())
 
 
 class FakeIMAP:
@@ -254,7 +254,7 @@ class TestGmail(unittest.TestCase):
         gate = FakeGate(True)
         gmail = GmailConnector(GMAIL_ENV, gate, smtp_factory=lambda: fake)
         out = gmail.send_mail("dost@example.com", "Hello", "Body text")
-        self.assertIn("bhej diya", out)
+        self.assertIn("Mail sent", out)
         self.assertTrue(fake.started_tls)
         self.assertEqual(len(fake.sent), 1)
         self.assertEqual(fake.sent[0]["To"], "dost@example.com")
@@ -269,7 +269,7 @@ class TestGmail(unittest.TestCase):
 
         gmail = GmailConnector(GMAIL_ENV, FakeGate(False), smtp_factory=factory)
         out = gmail.send_mail("dost@example.com", "Hello", "Body")
-        self.assertIn("approval nahi mila", out)
+        self.assertIn("approval was not granted", out)
         self.assertEqual(made, [])
 
 
@@ -310,7 +310,7 @@ class TestGitHub(unittest.TestCase):
     def test_create_issue_approved(self):
         github = GitHubConnector(self.env, FakeGate(True), transport=self.transport)
         out = github.create_issue("MrVempiree/Aureluis-Ai", "Bug hai", "Detail")
-        self.assertIn("Issue ban gaya", out)
+        self.assertIn("Issue created", out)
         post_calls = [c for c in self.calls if c[1] == "POST"]
         self.assertEqual(len(post_calls), 1)
         self.assertEqual(post_calls[0][3], {"title": "Bug hai", "body": "Detail"})
@@ -318,7 +318,7 @@ class TestGitHub(unittest.TestCase):
     def test_create_issue_denied(self):
         github = GitHubConnector(self.env, FakeGate(False), transport=self.transport)
         out = github.create_issue("MrVempiree/Aureluis-Ai", "Bug hai", "Detail")
-        self.assertIn("approval nahi mila", out)
+        self.assertIn("approval was not granted", out)
         self.assertEqual([c for c in self.calls if c[1] == "POST"], [])
 
 
@@ -355,7 +355,7 @@ class TestCalendar(unittest.TestCase):
             out = calendar.create_ics_file(
                 path, "Test, event", "2026-12-19 14:00", "2026-12-19 15:00", "Detail yahan"
             )
-            self.assertIn("ban gayi", out)
+            self.assertIn("created", out)
             events = parse_ics(path.read_text(encoding="utf-8"))
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0]["summary"], "Test, event")
@@ -409,7 +409,7 @@ class TestX(unittest.TestCase):
 
         x = XConnector(X_ENV, FakeGate(True), transport=transport)
         out = x.post("Blanc se pehla post")
-        self.assertIn("Post ho gaya", out)
+        self.assertIn("Posted successfully", out)
         self.assertIn("12345", out)
         self.assertEqual(calls[0][0], "https://api.twitter.com/2/tweets")
         self.assertEqual(calls[0][1], "POST")
@@ -423,7 +423,7 @@ class TestX(unittest.TestCase):
             transport=lambda *args: calls.append(args) or {},
         )
         out = x.post("ye nahi jana chahiye")
-        self.assertIn("approval nahi mila", out)
+        self.assertIn("approval was not granted", out)
         self.assertEqual(calls, [])
 
 

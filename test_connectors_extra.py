@@ -115,7 +115,7 @@ class MissingConfigTests(unittest.TestCase):
     def test_missing_config_message_no_transport(self):
         transport = FakeTransport()
         out = execute_connector_tool("gitlab_projects", {}, {}, transport=transport)
-        self.assertIn("pehle Connectors page se GitLab connect karo", out)
+        self.assertIn("Connect GitLab from the Connectors page first", out)
         self.assertIn("GITLAB_TOKEN", out)
         self.assertEqual(transport.calls, [])
 
@@ -131,7 +131,7 @@ class MissingConfigTests(unittest.TestCase):
             transport = FakeTransport()
             out = execute_connector_tool(
                 tool, {"jql": "x", "table": "t"}, {}, transport=transport)
-            self.assertIn(f"pehle Connectors page se {display} connect karo", out, tool)
+            self.assertIn(f"Connect {display} from the Connectors page first", out, tool)
             self.assertEqual(transport.calls, [], tool)
 
     def test_reddit_post_missing_credentials_honest(self):
@@ -140,13 +140,13 @@ class MissingConfigTests(unittest.TestCase):
         out = execute_connector_tool(
             "reddit_post", {"subreddit": "test", "title": "hi"}, env,
             approve=approve_yes, transport=transport)
-        self.assertIn("connect karo", out)
+        self.assertIn("Connect Reddit from the Connectors page first", out)
         self.assertIn("REDDIT_USERNAME", out)
         self.assertEqual(transport.calls, [])
 
     def test_unknown_tool_no_crash(self):
         out = execute_connector_tool("nope_tool", {}, {}, transport=FakeTransport())
-        self.assertIn("nahi hai", out)
+        self.assertIn("Unknown tool", out)
 
     def test_missing_required_arg_no_transport_no_approval(self):
         transport = FakeTransport()
@@ -271,7 +271,7 @@ class ApprovalGateTests(unittest.TestCase):
         for tool, args, env in self.WRITE_CASES:
             transport = FakeTransport()
             out = execute_connector_tool(tool, args, env, transport=transport)
-            self.assertIn("approval nahi mila", out, tool)
+            self.assertIn("approval was not granted", out, tool)
             self.assertEqual(transport.calls, [], tool)
 
     def test_write_blocked_when_approval_false(self):
@@ -280,7 +280,7 @@ class ApprovalGateTests(unittest.TestCase):
             out = execute_connector_tool(tool, args, env,
                                          approve=lambda a: False,
                                          transport=transport)
-            self.assertIn("approval nahi mila", out, tool)
+            self.assertIn("approval was not granted", out, tool)
             self.assertEqual(transport.calls, [], tool)
 
     def test_approved_write_goes_and_action_has_no_secret(self):
@@ -294,7 +294,7 @@ class ApprovalGateTests(unittest.TestCase):
         self.assertEqual(transport.calls[0]["method"], "POST")
         self.assertIn("projects/grp%2Fproj/issues", transport.calls[0]["url"])
         self.assertEqual(transport.body_json()["title"], "Bug mila")
-        self.assertIn("ban gaya", out)
+        self.assertIn("created", out)
         self.assertNotIn("glpat-SECRET1", actions[0])
         self.assertIn("Bug mila", actions[0])
 
@@ -352,7 +352,7 @@ class RssWeatherCryptoTests(unittest.TestCase):
         transport = FakeTransport(default=(200, "ye xml nahi hai"))
         out = execute_connector_tool("rss_read", {"url": "https://example.com/x"},
                                      {}, transport=transport)
-        self.assertIn("parse nahi", out)
+        self.assertIn("could not be parsed", out)
 
     def test_weather_default_bareilly_url(self):
         body = json.dumps({"current": {"temperature_2m": 18.5,
@@ -389,7 +389,7 @@ class RssWeatherCryptoTests(unittest.TestCase):
         self.assertIn("pair=XBTUSD", transport.calls[0]["url"])
         self.assertIn("97000.5", out)
         self.assertIn("paper", out.lower())
-        self.assertIn("asal trading", out)
+        self.assertIn("real trading", out)
 
 
 class SecretScrubbingTests(unittest.TestCase):
@@ -451,16 +451,16 @@ class GuideAndBugcrowdTests(unittest.TestCase):
         out = execute_connector_tool(
             "patchstack_guide", {"plugin": "some-plugin", "vuln_type": "XSS"},
             {}, transport=transport)
-        self.assertIn("koi public API nahi", out)
+        self.assertIn("no public API", out)
         self.assertIn("tracker", out)
         self.assertIn("duplicate", out.lower())
-        self.assertNotIn("submit ho gaya", out.replace("jhootha 'submit ho gaya'", ""))
+        self.assertNotIn("was submitted", out.replace("falsely claim it was submitted", ""))
         self.assertEqual(transport.calls, [])
 
     def test_wordfence_guide_honest(self):
         out = execute_connector_tool("wordfence_guide", {}, {},
                                      transport=FakeTransport())
-        self.assertIn("koi public API nahi", out)
+        self.assertIn("no public API", out)
         self.assertIn("tracker", out)
         self.assertIn("Wordfence", out)
 
@@ -540,7 +540,7 @@ class OutlookTests(unittest.TestCase):
                 "outlook_mail_send",
                 {"to": "a@b.com", "subject": "Hi", "body": "text"}, self.ENV,
                 transport=FakeTransport())
-        self.assertIn("approval nahi mila", out)
+        self.assertIn("approval was not granted", out)
         smtp_cls.assert_not_called()
 
     def test_smtp_send_approved(self):
@@ -557,7 +557,7 @@ class OutlookTests(unittest.TestCase):
         fake_server.login.assert_called_once_with(
             "lavish@outlook.com", "appSECRET12")
         fake_server.send_message.assert_called_once()
-        self.assertIn("bhej diya", out)
+        self.assertIn("Mail sent", out)
         self.assertNotIn("appSECRET12", out)
 
 
@@ -568,13 +568,13 @@ class GenericCatalogTests(unittest.TestCase):
                 "connector_list", {}, {"GITLAB_TOKEN": "tok12345"},
                 transport=FakeTransport())
             self.assertIn("GitLab", out)
-            self.assertIn("connect hai", out)
+            self.assertIn("connected", out)
             self.assertNotIn("tok12345", out)
             status = execute_connector_tool(
                 "connector_status", {"connector_id": "notion"}, {},
                 transport=FakeTransport())
             self.assertIn("Notion", status)
-            self.assertIn("connect nahi hai", status)
+            self.assertIn("not connected", status)
 
     def test_connector_call_without_catalog_honest(self):
         with mock.patch.object(extra, "_load_catalog", return_value=None):
@@ -582,7 +582,7 @@ class GenericCatalogTests(unittest.TestCase):
                 "connector_call",
                 {"connector_id": "myapi", "action": "ping", "args": {}},
                 {}, approve=approve_yes, transport=FakeTransport())
-        self.assertIn("available nahi", out)
+        self.assertIn("not available yet", out)
 
     def test_connector_call_blocked_without_approval(self):
         with mock.patch.object(extra, "_load_catalog", return_value=None):
@@ -590,7 +590,7 @@ class GenericCatalogTests(unittest.TestCase):
                 "connector_call",
                 {"connector_id": "myapi", "action": "ping", "args": {}},
                 {}, transport=FakeTransport())
-        self.assertIn("approval nahi mila", out)
+        self.assertIn("approval was not granted", out)
 
     def test_connector_call_uses_catalog_when_present(self):
         fake_catalog = mock.Mock()
@@ -617,7 +617,7 @@ class CatalogAliasTests(unittest.TestCase):
         self.assertEqual(len(transport.calls), 1)
         self.assertEqual(transport.calls[0]["headers"]["Authorization"],
                          "Bearer dbSECRET")
-        self.assertNotIn("connect karo", out)
+        self.assertNotIn("Connectors page first", out)
 
     def test_connector_call_real_catalog_signature(self):
         seen = {}
@@ -671,12 +671,12 @@ class CatalogAliasTests(unittest.TestCase):
             self.assertIn("gitlab | GitLab", out)
             status = execute_connector_tool("connector_status", {}, {},
                                             transport=FakeTransport())
-            self.assertIn("kul 2", status)
+            self.assertIn("2 in total", status)
             self.assertIn("GitLab", status)
             one = execute_connector_tool(
                 "connector_status", {"connector_id": "notion"}, {},
                 transport=FakeTransport())
-            self.assertIn("connected nahi hai", one)
+            self.assertIn("not connected yet", one)
 
 
 class MiscToolTests(unittest.TestCase):
@@ -712,13 +712,13 @@ class MiscToolTests(unittest.TestCase):
         self.assertNotIn("WHSECRET99", out)
         self.assertEqual(transport.body_json(), {"a": 1})
 
-    def test_http_error_hinglish(self):
+    def test_http_error_english(self):
         transport = FakeTransport(default=(500, "server gaya"))
         out = execute_connector_tool("todoist_tasks", {},
                                      {"TODOIST_TOKEN": "tdSECRET"},
                                      transport=transport)
         self.assertIn("500", out)
-        self.assertIn("Kaam nahi hua", out)
+        self.assertIn("failed", out)
 
     def test_transport_exception_no_crash_no_secret(self):
         def boom(method, url, headers, body):
@@ -726,7 +726,7 @@ class MiscToolTests(unittest.TestCase):
         out = execute_connector_tool("gitlab_projects", {},
                                      {"GITLAB_TOKEN": "tok12345"},
                                      transport=boom)
-        self.assertIn("Kaam nahi hua", out)
+        self.assertIn("failed", out)
         self.assertNotIn("tok12345", out)
 
 

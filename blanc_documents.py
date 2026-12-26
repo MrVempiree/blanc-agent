@@ -15,7 +15,7 @@ def _safe_path(workspace, filename):
     ws = Path(workspace).resolve()
     target = (ws / filename).resolve()
     if target != ws and ws not in target.parents:
-        raise ValueError("Ye path workspace ke bahar hai, allowed nahi hai.")
+        raise ValueError("This path is outside the workspace and is not allowed.")
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -25,11 +25,11 @@ _ALLOWED_LINK_SCHEMES = ("http://", "https://", "mailto:")
 
 
 def _link_sub(match):
-    """[text](url) -> <a> sirf http/https/mailto par; baaki sirf text.
+    """[text](url) -> <a> only for http/https/mailto; otherwise plain text.
 
-    Text pehle hi HTML-escaped hai, isliye href me quote/tag ghus nahi
-    sakta. Phir bhi escaped quote/bracket wala URL reject karte hain,
-    aur javascript:/data: jaise scheme kabhi link nahi bante.
+    The text is already HTML-escaped, so a quote or tag cannot break
+    into the href. Even so, URLs containing escaped quotes/brackets are
+    rejected, and schemes such as javascript:/data: never become links.
     """
     label, url = match.group(1), match.group(2)
     if not url.lower().startswith(_ALLOWED_LINK_SCHEMES):
@@ -47,7 +47,7 @@ def _inline(text):
 
 
 def _table_cells(line):
-    """'| a | b |' -> ['a', 'b'] (bahari pipes optional hain)."""
+    """'| a | b |' -> ['a', 'b'] (outer pipes are optional)."""
     stripped = line.strip()
     if stripped.startswith("|"):
         stripped = stripped[1:]
@@ -57,7 +57,7 @@ def _table_cells(line):
 
 
 def _table_alignments(line):
-    """Separator row '| :--- | ---: |' -> alignments, warna None."""
+    """Separator row '| :--- | ---: |' -> alignments, otherwise None."""
     if "|" not in line:
         return None
     aligns = []
@@ -93,14 +93,14 @@ def _render_table(header, aligns, rows):
 
 
 def markdown_to_html(md_text, title="Blanc Report"):
-    # Pehle poora text escape karo (XSS-safe), phir markdown lagao.
+    # Escape the full text first (XSS-safe), then apply Markdown.
     escaped = html.escape(md_text or "")
     lines = escaped.splitlines()
     out, in_list = [], False
     i = 0
     while i < len(lines):
         line = lines[i].strip()
-        # Table: header row ke turant baad --- separator row.
+        # Table: a --- separator row immediately after the header row.
         if "|" in line and i + 1 < len(lines):
             aligns = _table_alignments(lines[i + 1].strip())
             if aligns is not None:
@@ -167,12 +167,12 @@ def _has_non_latin1(s):
 _PDF_PAGE_W, _PDF_PAGE_H, _PDF_MARGIN = 595, 842, 50
 _PDF_BODY_SIZE, _PDF_TITLE_SIZE = 11, 16
 _PDF_BODY_LEADING, _PDF_TITLE_LEADING = 15, 22
-# Helvetica 11pt par ~85 akshar ek line me aaram se aate hain (495pt chaudi).
+# At Helvetica 11pt, ~85 characters fit comfortably on one line (495pt wide).
 _PDF_BODY_CHARS, _PDF_TITLE_CHARS = 85, 52
 
 
 def _wrap_pdf_lines(title, text):
-    """(line, is_title) ki list: title + word-wrap ki hui body lines."""
+    """List of (line, is_title): the title plus word-wrapped body lines."""
     import textwrap
 
     entries = []
@@ -192,7 +192,7 @@ def _wrap_pdf_lines(title, text):
 
 
 def _paginate_pdf(entries):
-    """Entries ko pages me baanto; har page ki height budget ke hisaab se."""
+    """Split entries into pages according to each page's height budget."""
     budget = _PDF_PAGE_H - 2 * _PDF_MARGIN
     pages, current, used = [], [], 0
     for line, is_title in entries:
@@ -225,10 +225,10 @@ def _pdf_page_stream(entries):
 
 
 def _create_pdf_stdlib(path, title, text):
-    """Sirf stdlib se multi-page PDF. Latin-1 ke bahar ke akshar '?' bante hain."""
+    """Multi-page PDF using only the standard library. Characters outside Latin-1 become '?'."""
     pages = _paginate_pdf(_wrap_pdf_lines(title, text))
     # Objects: 1=Catalog, 2=Pages, 3=F1 Helvetica, 4=F2 Helvetica-Bold,
-    # phir har page ke liye Page + Contents object.
+    # then a Page + Contents object for each page.
     page_ids = [5 + 2 * i for i in range(len(pages))]
     kids = " ".join(f"{pid} 0 R" for pid in page_ids)
     objects = [
@@ -261,7 +261,7 @@ def _create_pdf_stdlib(path, title, text):
     path.write_bytes(bytes(out))
 
 
-# Unicode (Hindi/Devanagari) ke liye system fonts, Windows pehle.
+# System fonts for Unicode (Hindi/Devanagari), Windows first.
 _UNICODE_FONT_CANDIDATES = (
     r"C:\Windows\Fonts\nirmala.ttf",
     r"C:\Windows\Fonts\mangal.ttf",
@@ -273,11 +273,12 @@ _UNICODE_FONT_CANDIDATES = (
 
 
 def _create_pdf_reportlab(path, title, text):
-    """reportlab ho to usse PDF banao (full Unicode font ke saath).
+    """If reportlab is available, build the PDF with it (full Unicode font).
 
-    True tabhi jab PDF sach me ban gayi. reportlab na ho, ya Hindi text
-    ke liye koi Unicode font na mile, to False — caller stdlib wala
-    rasta lega aur saaf note dega, jhootha daava nahi karega.
+    True only if the PDF was actually created. If reportlab is missing,
+    or no Unicode font is available for Hindi text, returns False — the
+    caller then takes the standard-library path and adds a clear note
+    instead of making a false claim.
     """
     try:
         from reportlab.lib.pagesizes import A4
@@ -299,7 +300,7 @@ def _create_pdf_reportlab(path, title, text):
                 continue
     if font is None:
         if _has_non_latin1(str(title) + str(text)):
-            return False  # Hindi bina Unicode font ke sahi nahi chhapegi
+            return False  # Hindi will not render correctly without a Unicode font
         font, bold = "Helvetica", "Helvetica-Bold"
     title_style = ParagraphStyle("BlancTitle", fontName=bold, fontSize=16,
                                  leading=22, spaceAfter=6 * mm)
@@ -321,21 +322,22 @@ def _create_pdf_reportlab(path, title, text):
 
 
 def create_pdf(workspace, filename, title, text):
-    """PDF banao aur path (str) return karo — purane callers ke hisaab se.
+    """Create a PDF and return its path (str) — for existing callers.
 
-    reportlab install ho to full Unicode PDF banti hai. Na ho to stdlib
-    multi-page PDF banti hai; Hindi (non-Latin-1) text ho to return
-    string me path ke saath saaf note judta hai ki kuch akshar '?' ban
-    gaye hain aur Hindi ke liye reportlab lagao ya HTML report banao.
+    If reportlab is installed, a full-Unicode PDF is produced. Otherwise
+    a standard-library multi-page PDF is produced; for Hindi (non-Latin-1)
+    text, the returned string includes a clear note next to the path
+    explaining that some characters became '?' and that reportlab or an
+    HTML report should be used for Hindi.
     """
     p = _safe_path(workspace, filename)
     if _create_pdf_reportlab(p, title, text):
         return str(p)
     _create_pdf_stdlib(p, title, text)
     if _has_non_latin1(str(title) + str(text)):
-        return (f"{p} (Note: is PDF me Hindi/Unicode akshar '?' ban gaye hain, "
-                "kyunki reportlab install nahi hai. Hindi sahi chahiye to "
-                "command chalao: pip install reportlab, ya HTML report banao.)")
+        return (f"{p} (Note: Hindi/Unicode characters in this PDF became '?' "
+                "because reportlab is not installed. For correct Hindi, "
+                "run: pip install reportlab, or create an HTML report instead.)")
     return str(p)
 
 
@@ -358,7 +360,7 @@ def create_slides(workspace, filename, title, slides):
 button{{padding:10px 20px;margin:10px;cursor:pointer}}</style></head>
 <body><h1 style="padding:20px 60px">{html.escape(title)}</h1>
 {sections}
-<div><button onclick="move(-1)">Pichla</button><button onclick="move(1)">Agla</button></div>
+<div><button onclick="move(-1)">Previous</button><button onclick="move(1)">Next</button></div>
 <script>let i=0;const s=document.querySelectorAll('.slide');
 function show(){{s.forEach((e,j)=>e.classList.toggle('active',j===i));}}
 function move(d){{i=Math.max(0,Math.min(s.length-1,i+d));show();}}show();</script>
@@ -398,7 +400,7 @@ def voice_note(text, workspace, filename):
     except ImportError:
         pass
     except Exception as e:
-        return f"Voice note nahi bana: {e}. Phir try karo ya 'pip install edge-tts' chalao."
+        return f"Voice note could not be created: {e}. Try again or run 'pip install edge-tts'."
     exe = shutil.which("edge-tts")
     if exe:
         import subprocess
@@ -407,9 +409,9 @@ def voice_note(text, workspace, filename):
                             "--write-media", str(p)], timeout=60, check=True, capture_output=True)
             return str(p)
         except Exception as e:
-            return f"Voice note nahi bana: {e}. Phir try karo."
-    return ("Voice note nahi bana: edge-tts install nahi hai. "
-            "Install karne ke liye command chalao: pip install edge-tts, phir dobara try karo.")
+            return f"Voice note could not be created: {e}. Please try again."
+    return ("Voice note could not be created: edge-tts is not installed. "
+            "To install it, run: pip install edge-tts, then try again.")
 
 
 def _default_transport(url, headers, data):
@@ -423,8 +425,8 @@ def generate_image(prompt, workspace, filename, env=None, transport=None):
     env = dict(os.environ if env is None else env)
     api_key = env.get("OPENAI_API_KEY", "")
     if not api_key:
-        return ("Image nahi bani: OPENAI_API_KEY set nahi hai. "
-                ".env file me OPENAI_API_KEY=apni-key likho, phir dobara try karo.")
+        return ("Image could not be generated: OPENAI_API_KEY is not set. "
+                "In the .env file, set OPENAI_API_KEY=your-key, then try again.")
     p = _safe_path(workspace, filename)
     base = (env.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
     url = f"{base}/images/generations"
@@ -437,4 +439,4 @@ def generate_image(prompt, workspace, filename, env=None, transport=None):
         p.write_bytes(base64.b64decode(b64))
         return str(p)
     except Exception as e:
-        return f"Image nahi bani: {e}. Key aur internet check karke phir try karo."
+        return f"Image could not be generated: {e}. Check the key and your internet connection, then try again."

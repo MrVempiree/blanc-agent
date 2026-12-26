@@ -138,7 +138,7 @@ class Scheduler:
             content = str(content)
             if w["keyword"]:
                 if w["keyword"].lower() in content.lower() and w["last_seen"] != "found":
-                    msg = f"Watch: '{w['keyword']}' mila {w['url']} par"
+                    msg = f"Watch: '{w['keyword']}' found at {w['url']}"
                     try:
                         self.notify("Blanc watch", msg)
                     except Exception:
@@ -152,7 +152,7 @@ class Scheduler:
             else:
                 h = hashlib.sha256(content.encode("utf-8", "ignore")).hexdigest()
                 if w["last_seen"] and w["last_seen"] != h:
-                    msg = f"Watch: page change hua {w['url']}"
+                    msg = f"Watch: page changed at {w['url']}"
                     try:
                         self.notify("Blanc watch", msg)
                     except Exception:
@@ -212,14 +212,14 @@ def write_autostart_bat(path, python_exe, script_path):
     script_dir = ntpath.dirname(str(script_path)) or "."
     lines = [
         "@echo off",
-        "REM Blanc auto-start file hai.",
-        "REM Task Scheduler se login par auto-start kaise set karein:",
-        "REM 1. Windows search me 'Task Scheduler' kholo.",
-        "REM 2. Right side 'Create Basic Task' par click karo, naam Blanc do.",
-        "REM 3. Trigger me 'When I log on' chuno.",
-        "REM 4. Action me 'Start a program' chuno aur is .bat file ka path do.",
-        "REM 5. Finish karo. Ab har login par Blanc khud chalega.",
-        "REM Band karna ho to Task Scheduler me Blanc task disable/delete kar do.",
+        "REM Blanc auto-start file.",
+        "REM How to set up auto-start at login with Task Scheduler:",
+        "REM 1. Open 'Task Scheduler' from Windows search.",
+        "REM 2. Click 'Create Basic Task' on the right and name it Blanc.",
+        "REM 3. For the trigger, choose 'When I log on'.",
+        "REM 4. For the action, choose 'Start a program' and enter the path to this .bat file.",
+        "REM 5. Click Finish. Blanc will now start automatically at every login.",
+        "REM To turn this off, disable or delete the Blanc task in Task Scheduler.",
         f'cd /d "{script_dir}"',
         f'"{python_exe}" "{script_path}"',
         "",

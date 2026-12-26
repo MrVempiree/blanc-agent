@@ -25,7 +25,7 @@ class BlancTestBase(unittest.TestCase):
 class TestSandbox(BlancTestBase):
     def test_write_and_read_inside_workspace(self):
         result = self.tools.write_file("note.txt", "Radhe Radhe")
-        self.assertIn("likh di", result)
+        self.assertIn("File written", result)
         self.assertEqual(self.tools.read_file("note.txt"), "Radhe Radhe")
 
     def test_path_traversal_blocked(self):
@@ -41,18 +41,18 @@ class TestSandbox(BlancTestBase):
     def test_overwrite_needs_approval(self):
         self.tools.write_file("a.txt", "pehla")
         result = self.tools.write_file("a.txt", "doosra")  # gate mana karta hai
-        self.assertIn("overwrite nahi ki", result)
+        self.assertIn("not overwritten", result)
         self.assertEqual(self.tools.read_file("a.txt"), "pehla")
 
 
 class TestMemory(BlancTestBase):
     def test_save_and_search_memory(self):
-        self.tools.save_memory("Lavish ko Hinglish pasand hai", "preference")
-        found = self.tools.search_memory("Hinglish")
-        self.assertIn("Hinglish pasand", found)
+        self.tools.save_memory("Lavish prefers short replies", "preference")
+        found = self.tools.search_memory("short replies")
+        self.assertIn("prefers short replies", found)
 
     def test_search_no_match(self):
-        self.assertIn("koi memory nahi mili", self.tools.search_memory("xyz-nahi-hai"))
+        self.assertIn("No memory found", self.tools.search_memory("xyz-not-here"))
 
     def test_goals_and_reminders(self):
         self.tools.add_goal("Bug bounty se container lena", "Feb tak")
@@ -78,7 +78,7 @@ class TestApprovalGate(BlancTestBase):
     def test_dangerous_command_blocked_without_approval(self):
         self.tools.write_file("keep.txt", "bachao")
         result = self.tools.run_terminal("del keep.txt")
-        self.assertIn("APPROVAL GATE ne rok diya", result)
+        self.assertIn("APPROVAL GATE blocked it", result)
         self.assertEqual(self.tools.read_file("keep.txt"), "bachao")
 
     def test_safe_command_runs(self):
@@ -134,9 +134,9 @@ class TestDemoLoop(BlancTestBase):
         answer = agent.run("demo chalao")
         self.assertIn("Demo complete", answer)
         # file bani, delete gate se ruka isliye file abhi bhi hai
-        self.assertIn("Blanc hu", self.tools.read_file("demo-note.txt"))
+        self.assertIn("I am Blanc", self.tools.read_file("demo-note.txt"))
         # memory save hui
-        self.assertIn("Hinglish", self.tools.search_memory("Hinglish"))
+        self.assertIn("prefers short replies", self.tools.search_memory("short replies"))
         # gate log me delete wala action blocked record hai
         self.assertTrue(any(not entry["allowed"] for entry in self.gate.log))
 

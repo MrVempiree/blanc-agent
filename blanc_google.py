@@ -1,16 +1,16 @@
-"""Blanc Google OAuth - Calendar likhna, Drive/Docs padhna, asal Google API se.
+"""Blanc Google OAuth - write Calendar, read Drive/Docs, via the real Google API.
 
-Stdlib only. Client ID/secret sirf env dict se aate hain (parent .env se
-padh ke deta hai), kabhi hardcode nahi. Login ke baad token google_token.json
-file me save hota hai - ye file secret hai, git me kabhi mat dalna
-(.gitignore me honi chahiye). Calendar me event banana approval gate se
-guzarta hai. User-facing strings Roman Hinglish me hain, koi method raise
-nahi karta.
+Standard library only. The client ID/secret come only from the env dict
+(the parent reads them from .env); never hardcode them. After login, the
+token is saved to google_token.json - that file is secret and must never
+be committed to git (it should be in .gitignore). Creating a Calendar
+event goes through the approval gate. User-facing strings are in
+English, and no method raises.
 
-Transport pattern blanc_connectors jaisa hai:
-    transport(url, method, headers, data) -> dict ya str
-data dict ho to Content-Type dekh ke form ya JSON bhejta hai; jawab JSON
-ho to dict, warna raw text (Drive export ke liye).
+The transport pattern matches blanc_connectors:
+    transport(url, method, headers, data) -> dict or str
+if data is a dict, form or JSON is sent based on Content-Type; the
+response is a dict if JSON, otherwise raw text (for Drive export).
 """
 
 import json
@@ -28,14 +28,14 @@ CALENDAR_API = "https://www.googleapis.com/calendar/v3"
 DRIVE_API = "https://www.googleapis.com/drive/v3"
 DOCS_API = "https://docs.googleapis.com/v1"
 
-# Calendar events padhna+likhna, Drive sirf padhna, Docs sirf padhna.
+# Read+write Calendar events; read-only Drive; read-only Docs.
 DEFAULT_SCOPES = (
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/drive.readonly",
     "https://www.googleapis.com/auth/documents.readonly",
 )
 
-# Token file ka naam - parent ko .gitignore me dalna hai.
+# Token file name - the parent must add it to .gitignore.
 DEFAULT_TOKEN_FILENAME = "google_token.json"
 
 
@@ -45,7 +45,7 @@ def _env_value(env, key):
 
 
 def _approved(gate, description):
-    """Gate na ho to approval nahi mana jayega - sensitive kaam rukega."""
+    """Without a gate, approval is not assumed - sensitive actions stop."""
     if gate is None:
         return False
     try:
@@ -55,36 +55,36 @@ def _approved(gate, description):
 
 
 def google_setup_message(env):
-    """Client ID/secret na ho to Hinglish setup steps, warna khaali string."""
+    """Setup steps if the client ID/secret are missing, otherwise an empty string."""
     if _env_value(env, "GOOGLE_CLIENT_ID") and _env_value(env, "GOOGLE_CLIENT_SECRET"):
         return ""
     return (
-        "Google setup nahi hai, Lavish. Calendar me likhne aur Drive/Docs padhne ke liye "
-        "OAuth chahiye. Steps:\n"
-        "  1. console.cloud.google.com par project banao (ya purana chuno).\n"
-        "  2. 'APIs & Services' me Google Calendar API, Google Drive API aur "
-        "Google Docs API enable karo.\n"
-        "  3. OAuth consent screen banao (External, apna email test user me dalo).\n"
+        "Google is not set up yet. Writing to Calendar and reading Drive/Docs "
+        "requires OAuth. Steps:\n"
+        "  1. Create a project at console.cloud.google.com (or select an existing one).\n"
+        "  2. In 'APIs & Services', enable the Google Calendar API, Google Drive API, and "
+        "Google Docs API.\n"
+        "  3. Create the OAuth consent screen (External; add your email as a test user).\n"
         "  4. Credentials > Create credentials > OAuth client ID > application type "
-        "'Desktop app' chuno. Localhost redirect apne aap chal jayega.\n"
-        "  5. .env file me ye do cheezein dalo:\n"
+        "choose 'Desktop app'. The localhost redirect works automatically.\n"
+        "  5. Add these two lines to the .env file:\n"
         "       GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com\n"
         "       GOOGLE_CLIENT_SECRET=xxxx\n"
-        "  6. Phir google_login chalao - browser me login hoga aur token "
-        f"{DEFAULT_TOKEN_FILENAME} me save ho jayega (ye file secret hai, share mat karna)."
+        "  6. Then run google_login - you will log in in the browser and the token "
+        f"will be saved to {DEFAULT_TOKEN_FILENAME} (this file is secret; do not share it)."
     )
 
 
 def _login_needed_message():
     return (
-        "Google login nahi hua hai, Lavish (token nahi mila ya expire ho gaya). "
-        "google_login chalao, browser me apne Google account se allow karo, "
-        f"phir token {DEFAULT_TOKEN_FILENAME} me save ho jayega."
+        "You are not logged in to Google (token missing or expired). "
+        "Run google_login and allow access with your Google account in the browser; "
+        f"the token will then be saved to {DEFAULT_TOKEN_FILENAME}."
     )
 
 
 def _default_transport(url, method, headers, data):
-    """Asal HTTP transport. Form ya JSON body, jawab dict ya raw text."""
+    """Real HTTP transport. Form or JSON body; response dict or raw text."""
     body = None
     final_headers = dict(headers or {})
     if data is not None:
@@ -101,19 +101,19 @@ def _default_transport(url, method, headers, data):
     try:
         return json.loads(raw)
     except ValueError:
-        return raw  # Drive export jaisa plain text jawab
+        return raw  # plain-text response, e.g. a Drive export
 
 
 # ---------------------------------------------------------------- OAuth
 def build_auth_url(client_id, redirect_uri, scopes=DEFAULT_SCOPES):
-    """Browser me khulne wala Google login URL (offline access + consent)."""
+    """Google login URL to open in the browser (offline access + consent)."""
     params = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
         "scope": " ".join(scopes),
-        "access_type": "offline",  # refresh token milega, baar-baar login nahi
-        "prompt": "consent",  # har login par refresh token pakka mile
+        "access_type": "offline",  # a refresh token is issued, so no repeated login
+        "prompt": "consent",  # ensures a refresh token on every login
     }
     return AUTH_URL + "?" + urllib.parse.urlencode(params)
 
@@ -132,21 +132,21 @@ def _token_request(form, env, transport):
     try:
         data = (transport or _default_transport)(TOKEN_URL, "POST", headers, form)
     except Exception as exc:
-        return {"error": f"Google token server se baat nahi ho payi, Lavish. (error: {exc})"}
+        return {"error": f"Could not reach the Google token server. (error: {exc})"}
     if not isinstance(data, dict):
-        return {"error": f"Google se ajeeb jawab aaya, Lavish: {data}"}
+        return {"error": f"Unexpected response from Google: {data}"}
     return data
 
 
 def exchange_code(code, env, transport=None, redirect_uri=None):
-    """Login ke baad mile code ko access + refresh token me badlo.
+    """Exchange the code received after login for access + refresh tokens.
 
-    Wapas Google ka jawab dict; galti ho to {"error": ...} dict.
-    redirect_uri wahi hona chahiye jo auth URL me gaya tha.
+    Returns Google's response dict, or an {"error": ...} dict on failure.
+    redirect_uri must match the one used in the auth URL.
     """
     code = (code or "").strip()
     if not code:
-        return {"error": "Login code khaali hai, Lavish - google_login dobara chalao."}
+        return {"error": "The login code is empty - run google_login again."}
     return _token_request(
         {
             "code": code,
@@ -161,7 +161,7 @@ def exchange_code(code, env, transport=None, redirect_uri=None):
 
 
 def refresh_access_token(refresh_token, env, transport=None):
-    """Refresh token se naya access token lao. Wapas dict, galti par {"error": ...}."""
+    """Get a new access token from the refresh token. Returns a dict, or {"error": ...} on failure."""
     refresh_token = (refresh_token or "").strip()
     if not refresh_token:
         return {"error": _login_needed_message()}
@@ -179,7 +179,7 @@ class TokenStore:
         self.path = Path(path)
 
     def save(self, token, now=None):
-        """Token dict save karo. Refresh jawab me refresh_token na ho to purana rakho."""
+        """Save the token dict. Keep the old refresh_token if the refresh response lacks one."""
         token = dict(token or {})
         existing = self.load() or {}
         if not token.get("refresh_token") and existing.get("refresh_token"):
@@ -201,7 +201,7 @@ class TokenStore:
         return keep
 
     def load(self):
-        """Save kiya token dict, ya file na ho/kharab ho to None."""
+        """The saved token dict, or None if the file is missing or corrupt."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except Exception:
@@ -209,9 +209,9 @@ class TokenStore:
         return data if isinstance(data, dict) else None
 
     def get_valid_access_token(self, env, transport=None, now=None):
-        """Chalta hua access token do; expire ho to refresh karke re-save karo.
+        """Return a working access token; if expired, refresh and re-save it.
 
-        Token hi na ho ya refresh fail ho to None.
+        None if there is no token or the refresh fails.
         """
         token = self.load()
         if not token:
@@ -219,7 +219,7 @@ class TokenStore:
         moment = time.time() if now is None else now
         access = token.get("access_token")
         expiry = token.get("expiry")
-        # 60 second ka margin - beech request me expire na ho jaye.
+        # 60-second margin so it does not expire mid-request.
         if access and isinstance(expiry, (int, float)) and expiry - 60 > moment:
             return access
         refresh = token.get("refresh_token")
@@ -233,10 +233,11 @@ class TokenStore:
 
 
 def extract_code_from_input(text):
-    """User ke paste kiye text se login code nikalo.
+    """Extract the login code from text pasted by the user.
 
-    Sirf code, ya pura redirect URL (http://127.0.0.1:port/?code=...) dono
-    chalenge. Error wala URL ya khaali text ho to None.
+    Either the code alone or the full redirect URL
+    (http://127.0.0.1:port/?code=...) works. Returns None for an error
+    URL or empty text.
     """
     text = (text or "").strip()
     if not text:
@@ -251,7 +252,7 @@ def extract_code_from_input(text):
 
 
 def parse_callback_path(path):
-    """Localhost redirect ke path se (code, error) nikalo."""
+    """Extract (code, error) from a localhost redirect path."""
     query = urllib.parse.parse_qs(urllib.parse.urlparse(path or "").query)
     code = (query.get("code") or [None])[0]
     error = (query.get("error") or [None])[0]
@@ -259,16 +260,16 @@ def parse_callback_path(path):
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
-    """Google redirect pakadne wala chhota handler. Code server par rakhta hai."""
+    """Small handler that captures the Google redirect. Stores the code on the server."""
 
     def do_GET(self):
         code, error = parse_callback_path(self.path)
         self.server.blanc_code = code
         self.server.blanc_error = error
         if code:
-            body = "<h2>Login ho gaya, Lavish!</h2><p>Browser band karke Blanc par wapas jao.</p>"
+            body = "<h2>Login successful!</h2><p>Close the browser and return to Blanc.</p>"
         else:
-            body = "<h2>Login pura nahi hua.</h2><p>Blanc par wapas ja ke dobara try karo.</p>"
+            body = "<h2>Login did not complete.</h2><p>Return to Blanc and try again.</p>"
         payload = body.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -277,16 +278,16 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def log_message(self, *args):
-        pass  # terminal saaf rakho
+        pass  # keep the terminal clean
 
 
 def run_oauth_flow(env, token_path, open_browser=True, input_fn=input,
                    transport=None, print_fn=print, timeout=180):
-    """Browser login karwa ke token save karo. Wapas Hinglish result string.
+    """Run the browser login and save the token. Returns a result string.
 
-    Localhost par chhota server khulta hai jo Google ka redirect pakadta
-    hai. Browser na khule ya samay par jawab na aaye to code haath se
-    paste karne ko kehta hai.
+    A small localhost server captures Google's redirect. If the browser
+    does not open or no response arrives in time, it asks for the code
+    to be pasted manually.
     """
     setup = google_setup_message(env)
     if setup:
@@ -304,9 +305,9 @@ def run_oauth_flow(env, token_path, open_browser=True, input_fn=input,
             redirect_uri = _env_value(env, "GOOGLE_REDIRECT_URI") or "http://127.0.0.1/"
         auth_url = build_auth_url(_env_value(env, "GOOGLE_CLIENT_ID"), redirect_uri)
         print_fn(
-            "Google login shuru kar raha hu, Lavish.\n"
-            "Browser me apna Google account chuno aur Allow karo.\n"
-            f"Agar browser na khule to ye link haath se kholo:\n{auth_url}"
+            "Starting Google login.\n"
+            "Choose your Google account in the browser and click Allow.\n"
+            f"If the browser does not open, open this link manually:\n{auth_url}"
         )
         if open_browser and server is not None:
             try:
@@ -317,34 +318,34 @@ def run_oauth_flow(env, token_path, open_browser=True, input_fn=input,
                 server.timeout = timeout
                 server.blanc_code = None
                 server.blanc_error = None
-                server.handle_request()  # ek redirect ka intezaar
+                server.handle_request()  # wait for one redirect
                 code = getattr(server, "blanc_code", None)
                 if getattr(server, "blanc_error", None):
                     return (
-                        "Google login mana ho gaya, Lavish "
-                        f"({server.blanc_error}). google_login dobara chala ke Allow karo."
+                        "Google login was denied "
+                        f"({server.blanc_error}). Run google_login again and click Allow."
                     )
         if not code:
             print_fn(
-                "Code haath se do: login ke baad browser ke address bar me jo URL aaya "
-                "(usme ?code=... hoga) wo pura paste karo, ya sirf code paste karo."
+                "Enter the code manually: paste the full URL shown in the browser "
+                "address bar after login (it contains ?code=...), or paste only the code."
             )
             try:
-                pasted = input_fn("Code ya pura URL paste karo: ")
+                pasted = input_fn("Paste the code or the full URL: ")
             except EOFError:
                 pasted = ""
             code = extract_code_from_input(pasted)
         if not code:
-            return "Login code nahi mila, Lavish - google_login dobara chalao."
+            return "No login code received - run google_login again."
         token = exchange_code(code, env, transport=transport, redirect_uri=redirect_uri)
         if not token.get("access_token"):
             detail = token.get("error_description") or token.get("error") or token
-            return f"Google login pura nahi hua, Lavish. (error: {detail})"
+            return f"Google login did not complete. (error: {detail})"
         TokenStore(token_path).save(token)
         return (
-            f"Google login ho gaya, Lavish! Token {Path(token_path).name} me save hai. "
-            "Ab calendar me event banana aur Drive/Docs padhna chalega. "
-            "Ye token file secret hai - kisi ko mat dena."
+            f"Google login successful! The token is saved in {Path(token_path).name}. "
+            "Creating calendar events and reading Drive/Docs will now work. "
+            "This token file is secret - do not share it with anyone."
         )
     finally:
         if server is not None:
@@ -356,18 +357,18 @@ def run_oauth_flow(env, token_path, open_browser=True, input_fn=input,
 
 # ---------------------------------------------------------------- API base
 class _GoogleAPI:
-    """TokenStore se access token le ke Google API bulane ka saajha hissa."""
+    """Shared part for calling Google APIs with a TokenStore access token."""
 
     def __init__(self, env, token_store, transport=None):
         self.env = env or {}
-        # Path string mile to TokenStore bana lo - parent ke liye asaan.
+        # If a path string is given, build a TokenStore - convenient for the parent.
         self.token_store = (
             token_store if isinstance(token_store, TokenStore) else TokenStore(token_store)
         )
         self.transport = transport or _default_transport
 
     def _ready_message(self):
-        """Setup/login ki kami ho to Hinglish message, warna khaali string."""
+        """Message if setup/login is incomplete, otherwise an empty string."""
         setup = google_setup_message(self.env)
         if setup:
             return setup
@@ -376,7 +377,7 @@ class _GoogleAPI:
         return ""
 
     def _access_token(self):
-        """(token, error_message) - dono me se ek hamesha khaali hoga."""
+        """(token, error_message) - exactly one of the two is always empty."""
         problem = self._ready_message()
         if problem:
             return None, problem
@@ -394,7 +395,7 @@ class _GoogleAPI:
 
 # ---------------------------------------------------------------- Calendar API
 class GoogleCalendarAPI(_GoogleAPI):
-    """Asal Google Calendar API - events padhna, approval ke baad event banana."""
+    """Real Google Calendar API - read events, create events after approval."""
 
     def __init__(self, env, gate, token_store, transport=None):
         super().__init__(env, token_store, transport=transport)
@@ -404,7 +405,7 @@ class GoogleCalendarAPI(_GoogleAPI):
         problem = self._ready_message()
         if problem:
             return problem
-        return "Google Calendar taiyaar hai - events padh sakte hain, event banana approval ke baad hoga."
+        return "Google Calendar is ready - events can be read; creating an event requires approval."
 
     def list_upcoming(self, limit=10, now=None):
         token, problem = self._access_token()
@@ -420,24 +421,24 @@ class GoogleCalendarAPI(_GoogleAPI):
         params = urllib.parse.urlencode({
             "timeMin": moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "maxResults": limit,
-            "singleEvents": "true",  # repeat wale events Google khud expand karega
+            "singleEvents": "true",  # Google expands recurring events itself
             "orderBy": "startTime",
         })
         url = f"{CALENDAR_API}/calendars/primary/events?{params}"
         try:
             data = self._call("GET", url, token)
         except Exception as exc:
-            return f"Calendar events la nahi paya, Lavish. Login/token check karo. (error: {exc})"
+            return f"Could not fetch calendar events. Check your login/token. (error: {exc})"
         items = data.get("items") if isinstance(data, dict) else None
         if not items:
-            return "Aane wala koi event nahi hai, Lavish."
-        lines = [f"Aane wale calendar events (pehle {len(items)}):"]
+            return "There are no upcoming events."
+        lines = [f"Upcoming calendar events (first {len(items)}):"]
         for item in items:
             if not isinstance(item, dict):
                 continue
             start = item.get("start") or {}
             when = start.get("dateTime") or start.get("date") or "?"
-            line = f"- {when}  {item.get('summary') or '(bina naam)'}"
+            line = f"- {when}  {item.get('summary') or '(no title)'}"
             if item.get("location"):
                 line += f"  @ {item['location']}"
             lines.append(line)
@@ -446,10 +447,10 @@ class GoogleCalendarAPI(_GoogleAPI):
         return "\n".join(lines)
 
     def create_event(self, title, start_iso, end_iso, description=""):
-        """Event banao - approval gate ke bina API ko haath bhi nahi lagega.
+        """Create an event - the API is not touched without the approval gate.
 
-        start_iso/end_iso ISO format me: '2026-12-20T14:00:00+05:30' ya
-        all-day ke liye sirf '2026-12-20'.
+        start_iso/end_iso in ISO format: '2026-12-20T14:00:00+05:30', or
+        just '2026-12-20' for an all-day event.
         """
         problem = self._ready_message()
         if problem:
@@ -458,12 +459,12 @@ class GoogleCalendarAPI(_GoogleAPI):
         start_iso = (start_iso or "").strip()
         end_iso = (end_iso or "").strip()
         if not title or not start_iso or not end_iso:
-            return "Event ka naam, start aur end time teeno chahiye, Lavish."
+            return "The event title, start time, and end time are all required."
         if not _approved(
             self.gate,
-            f"Google Calendar me event banana hai: {title} | {start_iso} se {end_iso}",
+            f"Create a Google Calendar event: {title} | {start_iso} to {end_iso}",
         ):
-            return "Event nahi banaya gaya, Lavish - approval nahi mila."
+            return "The event was not created - approval was not granted."
         token, problem = self._access_token()
         if problem:
             return problem
@@ -483,22 +484,22 @@ class GoogleCalendarAPI(_GoogleAPI):
                 "POST", f"{CALENDAR_API}/calendars/primary/events", token, payload
             )
         except Exception as exc:
-            return f"Event ban nahi paya, Lavish. Time format aur login check karo. (error: {exc})"
+            return f"Could not create the event. Check the time format and your login. (error: {exc})"
         if isinstance(data, dict) and data.get("id"):
             link = data.get("htmlLink") or ""
-            return f"Event ban gaya, Lavish: {title} ({start_iso})" + (f"\n{link}" if link else "")
-        return f"Google Calendar se ajeeb jawab aaya, Lavish: {data}"
+            return f"Event created: {title} ({start_iso})" + (f"\n{link}" if link else "")
+        return f"Unexpected response from Google Calendar: {data}"
 
 
 # ---------------------------------------------------------------- Drive / Docs API
 class GoogleDriveAPI(_GoogleAPI):
-    """Asal Google Drive API (sirf padhna) - files list, doc ka text export."""
+    """Real Google Drive API (read-only) - list files, export doc text."""
 
     def status(self):
         problem = self._ready_message()
         if problem:
             return problem
-        return "Google Drive taiyaar hai (sirf padh sakte hain)."
+        return "Google Drive is ready (read-only)."
 
     def list_files(self, limit=10):
         token, problem = self._access_token()
@@ -516,11 +517,11 @@ class GoogleDriveAPI(_GoogleAPI):
         try:
             data = self._call("GET", f"{DRIVE_API}/files?{params}", token)
         except Exception as exc:
-            return f"Drive files la nahi paya, Lavish. Login/token check karo. (error: {exc})"
+            return f"Could not fetch Drive files. Check your login/token. (error: {exc})"
         files = data.get("files") if isinstance(data, dict) else None
         if not files:
-            return "Drive me koi file nahi mili, Lavish."
-        lines = [f"Drive ki {len(files)} files (haale me badli hui pehle):"]
+            return "No files found in Drive."
+        lines = [f"{len(files)} Drive files (recently modified first):"]
         for item in files:
             if isinstance(item, dict):
                 lines.append(
@@ -529,13 +530,13 @@ class GoogleDriveAPI(_GoogleAPI):
         return "\n".join(lines)
 
     def export_text(self, file_id):
-        """Google Doc/Sheet file ka plain text nikalo (Drive export)."""
+        """Extract plain text from a Google Doc/Sheet file (Drive export)."""
         token, problem = self._access_token()
         if problem:
             return problem
         file_id = (file_id or "").strip()
         if not file_id:
-            return "File ki ID do, Lavish - Drive list me har file ke saath ID milti hai."
+            return "Provide the file ID - the Drive list shows an ID next to each file."
         url = (
             f"{DRIVE_API}/files/{urllib.parse.quote(file_id, safe='')}"
             "/export?mimeType=text%2Fplain"
@@ -543,20 +544,20 @@ class GoogleDriveAPI(_GoogleAPI):
         try:
             data = self._call("GET", url, token)
         except Exception as exc:
-            return f"File ka text la nahi paya, Lavish. ID check karo. (error: {exc})"
+            return f"Could not fetch the file text. Check the ID. (error: {exc})"
         if isinstance(data, str) and data.strip():
             return data.strip()
-        return "File se text nahi mila, Lavish - ye Google Doc/Sheet hai na? Normal file export nahi hoti."
+        return "No text could be extracted from the file - is it a Google Doc/Sheet? Regular files cannot be exported this way."
 
 
 class GoogleDocsAPI(_GoogleAPI):
-    """Asal Google Docs API (sirf padhna) - doc ka text."""
+    """Real Google Docs API (read-only) - document text."""
 
     def status(self):
         problem = self._ready_message()
         if problem:
             return problem
-        return "Google Docs taiyaar hai (sirf padh sakte hain)."
+        return "Google Docs is ready (read-only)."
 
     def read_doc(self, doc_id):
         token, problem = self._access_token()
@@ -564,14 +565,14 @@ class GoogleDocsAPI(_GoogleAPI):
             return problem
         doc_id = (doc_id or "").strip()
         if not doc_id:
-            return "Doc ki ID do, Lavish - Drive list me har file ke saath ID milti hai."
+            return "Provide the document ID - the Drive list shows an ID next to each file."
         url = f"{DOCS_API}/documents/{urllib.parse.quote(doc_id, safe='')}"
         try:
             data = self._call("GET", url, token)
         except Exception as exc:
-            return f"Doc padh nahi paya, Lavish. ID aur login check karo. (error: {exc})"
+            return f"Could not read the document. Check the ID and your login. (error: {exc})"
         if not isinstance(data, dict):
-            return f"Docs API se ajeeb jawab aaya, Lavish: {data}"
+            return f"Unexpected response from the Docs API: {data}"
         parts = []
         body = data.get("body") or {}
         for element in body.get("content") or []:
@@ -581,5 +582,5 @@ class GoogleDocsAPI(_GoogleAPI):
                 if text_run.get("content"):
                     parts.append(text_run["content"])
         text = "".join(parts).strip()
-        title = data.get("title") or "(bina title)"
-        return f"Title: {title}\n\n{text or '(doc khaali hai)'}"
+        title = data.get("title") or "(no title)"
+        return f"Title: {title}\n\n{text or '(the document is empty)'}"

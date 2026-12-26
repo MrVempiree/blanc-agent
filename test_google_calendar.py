@@ -199,7 +199,7 @@ class TestOauthFlowHelpers(unittest.TestCase):
                 input_fn=lambda prompt: "http://127.0.0.1:1234/?code=pasted-code",
                 transport=transport, print_fn=printed.append,
             )
-            self.assertIn("login ho gaya", out)
+            self.assertIn("login successful", out)
             self.assertEqual(TokenStore(token_path).load()["access_token"], "a1")
             self.assertTrue(any("accounts.google.com" in line for line in printed))
 
@@ -228,7 +228,7 @@ class TestOauthFlowHelpers(unittest.TestCase):
                     input_fn=lambda prompt: self.fail("manual paste nahi mangna chahiye tha"),
                     transport=transport, print_fn=lambda *a: None, timeout=10,
                 )
-            self.assertIn("login ho gaya", out)
+            self.assertIn("login successful", out)
             self.assertEqual(TokenStore(token_path).load()["refresh_token"], "r9")
 
     def test_flow_missing_env_setup_message(self):
@@ -260,7 +260,7 @@ class TestGoogleCalendarAPI(unittest.TestCase):
                 transport=lambda *a: calls.append(a) or {})
             out = api.create_event("Meeting", "2026-12-20T14:00:00+05:30",
                                    "2026-12-20T15:00:00+05:30", "Detail")
-            self.assertIn("approval nahi mila", out)
+            self.assertIn("approval was not granted", out)
             self.assertEqual(calls, [])
 
     def test_create_no_gate_no_api_call(self):
@@ -271,7 +271,7 @@ class TestGoogleCalendarAPI(unittest.TestCase):
                 transport=lambda *a: calls.append(a) or {})
             out = api.create_event("Meeting", "2026-12-20T14:00:00+05:30",
                                    "2026-12-20T15:00:00+05:30")
-            self.assertIn("approval nahi mila", out)
+            self.assertIn("approval was not granted", out)
             self.assertEqual(calls, [])
 
     def test_create_approved_correct_payload(self):
@@ -286,7 +286,7 @@ class TestGoogleCalendarAPI(unittest.TestCase):
             api = GoogleCalendarAPI(ENV, gate, make_store(tmp), transport=transport)
             out = api.create_event("Meeting", "2026-12-20T14:00:00+05:30",
                                    "2026-12-20T15:00:00+05:30", "Detail yahan")
-            self.assertIn("Event ban gaya", out)
+            self.assertIn("Event created", out)
             self.assertEqual(len(gate.requests), 1)
             url, method, headers, data = calls[0]
             self.assertEqual(
@@ -416,7 +416,7 @@ class TestCalendarUpcoming(unittest.TestCase):
     def test_all_past_message(self):
         text = ics_calendar(
             ics_event("Purana", "20261201T090000Z", "20261201T100000Z"))
-        self.assertIn("koi event nahi", upcoming_out(text))
+        self.assertIn("no upcoming events", upcoming_out(text))
 
     def test_rrule_daily_count(self):
         text = ics_calendar(ics_event(

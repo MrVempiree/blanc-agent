@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
-"""Blanc ke bug bounty tools - Lavish method.
+"""Blanc bug bounty tools - the user's method.
 
-Sirf Python standard library. Koi pip install nahi chahiye.
+Python standard library only. No pip install required.
 
-Lavish method ke pakke niyam jo yahan code me bandhe hain:
-- Sirf Medium / High / Critical bug count hota hai. Low wala report
-  banta hi nahi (generate_report ValueError dega).
-- Government / IIT / academic (.ac.in) site kabhi test nahi hoti -
-  owner ki likhit permission ke bina ye legal nahi hai.
-- Shopify site bhi nahi (Shopify ka apna program hai, wahi use karo).
-- Report chhoti, plain text, ek hi link (GitHub signature). Pehle
-  report me credit nahi maangte, seedha bounty/reward, PayPal or crypto.
-- Anti-spam: ALL CAPS subject nahi, spam shabd nahi, 1 se zyada link
-  nahi, attachment ka zikr nahi.
-- Recon me /.env aur /.git/HEAD ka content kabhi download nahi hota -
-  sirf HEAD request se status dekha jata hai. Secret padhna/istemaal
-  karna bilkul mana hai.
-- Recon tabhi chalega jab confirmed_authorized=True ho, matlab owner ki
-  permission ya program scope pakka hai.
+The firm rules of the user's method, enforced here in code:
+- Only Medium / High / Critical bugs count. A Low report is never
+  generated (generate_report raises ValueError).
+- Government / IIT / academic (.ac.in) sites are never tested -
+  without the owner's written permission that is not legal.
+- Shopify sites are also excluded (Shopify has its own program; use that).
+- Reports are short, plain text, with exactly one link (the GitHub
+  signature). The first report never asks for credit - it asks directly
+  for a bounty/reward, via PayPal or crypto.
+- Anti-spam: no ALL CAPS subject, no spam words, no more than 1 link,
+  no mention of attachments.
+- Recon never downloads the content of /.env or /.git/HEAD - it only
+  checks the status with a HEAD request. Reading or using secrets is
+  strictly prohibited.
+- Recon runs only when confirmed_authorized=True, meaning the owner's
+  permission or the program scope is confirmed.
 
 Parent (blanc.py) wiring:
     import blanc_bugbounty as bb
     store = bb.BugBountyStore("workspace/bugbounty.db")
-    if store.check_duplicate(domain): ...       # pehle report ho chuka
+    if store.check_duplicate(domain): ...       # already reported earlier
     report = bb.generate_report({...})
     issues = bb.validate_report(report) + bb.anti_spam_check(subject, report)
     print(bb.recon(domain, confirmed_authorized=True))
@@ -57,7 +58,7 @@ def _now():
 
 
 def normalize_domain(target):
-    """Target ko bare lowercase domain banao.
+    """Normalize a target to a bare lowercase domain.
 
     'https://www.Example.COM:8443/path?x=1' -> 'example.com'
     """
@@ -66,14 +67,14 @@ def normalize_domain(target):
         return ""
     if "://" in text:
         text = text.split("://", 1)[1]
-    # userinfo hatao: user:pass@domain
+    # strip userinfo: user:pass@domain
     if "@" in text:
         text = text.rsplit("@", 1)[1]
-    # path / query / fragment hatao
+    # strip path / query / fragment
     for sep in ("/", "?", "#"):
         if sep in text:
             text = text.split(sep, 1)[0]
-    # port hatao (IPv6 bracket wala case chhod kar)
+    # strip the port (except the IPv6 bracket case)
     if text.startswith("["):
         end = text.find("]")
         text = text[1:end] if end > 0 else text.strip("[]")
@@ -86,32 +87,32 @@ def normalize_domain(target):
 
 
 def blocked_reason(target):
-    """Site test karna mana hai to Hinglish wajah, warna None."""
+    """Reason testing this site is prohibited, or None if it is allowed."""
     domain = normalize_domain(target)
     if not domain:
-        return "Bro, target khali hai - pehle sahi domain do."
+        return "The target is empty - provide a valid domain first."
     if (domain == "shopify.com" or domain.endswith(".shopify.com")
             or domain == "myshopify.com"
             or domain.endswith(".myshopify.com")):
-        return ("Bro, ye Shopify site hai - Shopify wali site hum test "
-                "nahi karte, unka apna bug bounty program hai wahi use karo.")
+        return ("This is a Shopify site - we do not test Shopify sites; "
+                "they have their own bug bounty program, so use that instead.")
     parts = domain.split(".")
     if (domain.endswith(".gov") or domain.endswith(".gov.in")
             or domain.endswith(".nic.in") or "gov" in parts[:-1]):
-        return ("Bro, ye government site hai - owner ki likhit permission "
-                "ke bina test karna legal nahi hai, isiliye blocked hai.")
+        return ("This is a government site - testing without the owner's written "
+                "permission is not legal, so it is blocked.")
     if domain.endswith(".ac.in"):
-        return ("Bro, ye IIT / academic institute ki site hai (.ac.in) - "
-                "owner ki likhit permission ke bina test karna legal nahi "
-                "hai, isiliye blocked hai.")
+        return ("This is an IIT / academic institute site (.ac.in) - testing "
+                "without the owner's written permission is not legal, "
+                "so it is blocked.")
     return None
 
 
 class BugBountyStore:
-    """SQLite me reported sites aur hunt sessions ka hisaab.
+    """SQLite record of reported sites and hunt sessions.
 
-    Duplicate report bhejna sabse badi galti hai - bhejne se pehle
-    check_duplicate zaroor karo.
+    Sending a duplicate report is the biggest mistake - always run
+    check_duplicate before sending.
     """
 
     def __init__(self, db_path):
@@ -160,7 +161,7 @@ class BugBountyStore:
 
     def add_reported(self, domain, contact="", status="reported",
                      bug_type="", severity="", note=""):
-        """Report ki gayi site note karo. Nayi row ka id milta hai."""
+        """Record a reported site. Returns the new row id."""
         with self._lock:
             cursor = self._conn.execute(
                 "INSERT INTO reported_sites "
@@ -173,7 +174,7 @@ class BugBountyStore:
             return int(cursor.lastrowid)
 
     def check_duplicate(self, domain):
-        """Is domain par pehle report gaya hai to uski row (dict), warna None."""
+        """The existing report row (dict) for this domain, or None."""
         with self._lock:
             row = self._conn.execute(
                 "SELECT * FROM reported_sites WHERE domain = ? "
@@ -182,7 +183,7 @@ class BugBountyStore:
         return dict(row) if row is not None else None
 
     def list_reported(self, limit=50):
-        """Haal ki reported sites, nayi pehle."""
+        """Recently reported sites, newest first."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM reported_sites ORDER BY id DESC LIMIT ?",
@@ -190,7 +191,7 @@ class BugBountyStore:
         return [dict(row) for row in rows]
 
     def log_hunt(self, target, checks, result, note=""):
-        """Ek hunt session note karo. checks list bhi ho sakta hai."""
+        """Record a hunt session. checks may also be a list."""
         if isinstance(checks, (list, tuple)):
             checks_text = ", ".join(str(c) for c in checks)
         elif isinstance(checks, dict):
@@ -207,7 +208,7 @@ class BugBountyStore:
             return int(cursor.lastrowid)
 
     def list_hunts(self, limit=20):
-        """Haal ke hunt sessions, naye pehle."""
+        """Recent hunt sessions, newest first."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM hunt_sessions ORDER BY id DESC LIMIT ?",
@@ -222,7 +223,7 @@ def _field_text(value):
 
 
 def _endpoint_text(value):
-    """Poora URL diya ho to sirf path rakho, taaki report me ek hi link rahe."""
+    """If a full URL is given, keep only the path so the report has one link."""
     text = _field_text(value)
     if "://" in text:
         parsed = urlparse(text)
@@ -234,21 +235,21 @@ def _endpoint_text(value):
 
 
 def generate_report(fields):
-    """Lavish method ki chhoti plain-text report banao.
+    """Generate a short plain-text report in the user's method style.
 
     fields: vulnerability, severity (Medium/High/Critical), endpoint,
-    what_happens, poc, impact, fix (str ya list).
-    Low severity ya missing field par ValueError.
-    Report me sirf ek link hoga - GitHub signature wala.
+    what_happens, poc, impact, fix (str or list).
+    Raises ValueError for Low severity or a missing field.
+    The report contains exactly one link - the GitHub signature.
     """
     fields = fields or {}
     severity_raw = _field_text(fields.get("severity"))
     severity = severity_raw.capitalize()
     if severity not in SEVERITIES:
         raise ValueError(
-            "Bro, severity '%s' chalegi nahi - sirf Medium, High ya "
-            "Critical bug report hota hai, Low wala chhod do."
-            % (severity_raw or "(khali)"))
+            "Severity '%s' is not accepted - only Medium, High, or "
+            "Critical bugs are reported; drop Low findings."
+            % (severity_raw or "(empty)"))
     values = {
         "vulnerability": _field_text(fields.get("vulnerability")),
         "endpoint": _endpoint_text(fields.get("endpoint")),
@@ -260,13 +261,13 @@ def generate_report(fields):
     missing = [key for key, val in values.items() if not val]
     if missing:
         raise ValueError(
-            "Bro, report ke ye hisse khali hain: %s - pehle ye bharo."
+            "These report fields are empty: %s - fill them in first."
             % ", ".join(missing))
     for key, val in values.items():
         if _LINK_RE.search(val):
             raise ValueError(
-                "Bro, '%s' me link hai - report me sirf ek link chalega "
-                "(GitHub signature). Endpoint path me likho, poora URL nahi."
+                "'%s' contains a link - the report may contain only one link "
+                "(the GitHub signature). Write the endpoint as a path, not a full URL."
                 % key)
     lines = [
         OPENING_LINE,
@@ -290,7 +291,7 @@ def generate_report(fields):
 
 
 def _credit_ask_present(text):
-    """'credit' shabd hai kya (credit card wala hisaab chhod kar)."""
+    """Whether the word 'credit' appears (excluding 'credit card')."""
     lowered = text.lower()
     for match in re.finditer(r"\bcredit\b", lowered):
         rest = lowered[match.end():].lstrip()
@@ -301,69 +302,69 @@ def _credit_ask_present(text):
 
 
 def validate_report(text):
-    """Report Lavish method par khari hai ya nahi. Issues ki list, khali = ok."""
+    """Whether a report follows the user's method. List of issues; empty = ok."""
     text = str(text or "")
     issues = []
     first_line = text.strip().splitlines()[0].strip() if text.strip() else ""
     if first_line != OPENING_LINE:
         issues.append(
-            "Bro, report ki pehli line exact wali nahi hai: '%s'" % OPENING_LINE)
+            "The first line of the report is not the exact required line: '%s'" % OPENING_LINE)
     severity_match = re.search(r"^Severity:\s*(\S+)", text, re.MULTILINE)
     if not severity_match:
-        issues.append("Bro, Severity wali line missing hai.")
+        issues.append("The Severity line is missing.")
     elif severity_match.group(1).strip(".,").capitalize() not in SEVERITIES:
         issues.append(
-            "Bro, severity Medium/High/Critical honi chahiye, "
-            "'%s' nahi chalegi." % severity_match.group(1))
+            "Severity must be Medium/High/Critical; "
+            "'%s' is not accepted." % severity_match.group(1))
     if "bounty" not in text.lower():
-        issues.append("Bro, bounty/reward maangne wali line missing hai.")
+        issues.append("The line asking for a bounty/reward is missing.")
     if "paypal or crypto" not in text.lower():
-        issues.append("Bro, 'PayPal or crypto' wali line missing hai - "
-                      "dono option har baar likho.")
+        issues.append("The 'PayPal or crypto' line is missing - "
+                      "include both options every time.")
     if "Lavish Gangwar" not in text:
-        issues.append("Bro, signature me 'Lavish Gangwar' missing hai.")
+        issues.append("'Lavish Gangwar' is missing from the signature.")
     if ("GitHub: " + GITHUB_URL) not in text:
-        issues.append("Bro, signature me 'GitHub: %s' missing hai." % GITHUB_URL)
+        issues.append("'GitHub: %s' is missing from the signature." % GITHUB_URL)
     links = _LINK_RE.findall(text)
     if len(links) > 1:
         issues.append(
-            "Bro, report me %d link hain - sirf ek chalega (GitHub wala), "
-            "baaki hatao warna spam me jayegi." % len(links))
+            "The report contains %d links - only one is allowed (the GitHub one); "
+            "remove the rest or it may land in spam." % len(links))
     if _credit_ask_present(text):
-        issues.append("Bro, pehle report me credit nahi maangte - "
-                      "seedha bounty/reward maango.")
+        issues.append("Do not ask for credit in the first report - "
+                      "ask directly for a bounty/reward.")
     if re.search(r"\beligible\b", text, re.IGNORECASE):
-        issues.append("Bro, 'eligible' wala ghumaa-phira shabd hatao - "
-                      "seedha bounty maango.")
+        issues.append("Remove the hedged word 'eligible' - "
+                      "ask for a bounty directly.")
     return issues
 
 
 def anti_spam_check(subject, body):
-    """Mail spam me na jaye, iske liye check. Issues ki list, khali = ok."""
+    """Checks to keep mail out of spam. List of issues; empty = ok."""
     subject = str(subject or "")
     body = str(body or "")
     issues = []
     letters = [ch for ch in subject if ch.isalpha()]
     if len(letters) >= 4 and subject.upper() == subject and \
             any(ch.isupper() for ch in letters):
-        issues.append("Bro, subject ALL CAPS me hai - normal case me likho, "
-                      "warna spam filter pakdega.")
+        issues.append("The subject is in ALL CAPS - use normal case, "
+                      "or the spam filter will catch it.")
     combined = (subject + "\n" + body).lower()
     for word in SPAM_WORDS:
         if word in combined:
-            issues.append("Bro, spam wala shabd '%s' hai - hata do." % word)
+            issues.append("The spam word '%s' is present - remove it." % word)
     links = _LINK_RE.findall(subject + "\n" + body)
     if len(links) > 1:
-        issues.append("Bro, mail me %d link hain - sirf ek rakho "
+        issues.append("The mail contains %d links - keep only one "
                       "(GitHub signature)." % len(links))
     if re.search(r"\battach(ed|ment|ments)?\b", combined):
-        issues.append("Bro, attachment ka zikr hai - pehle mail me "
-                      "attachment mat bhejo, spam me jayegi.")
+        issues.append("An attachment is mentioned - do not send attachments "
+                      "in the first mail or it may land in spam.")
     return issues
 
 
 def _default_fetcher(url, method):
-    """HEAD request, sirf status + headers. Body kabhi download nahi hoti."""
+    """HEAD request, status + headers only. The body is never downloaded."""
     request = urllib.request.Request(
         url, method=method,
         headers={"User-Agent": "Blanc security research (responsible disclosure)"})
@@ -376,26 +377,26 @@ def _default_fetcher(url, method):
 
 
 def recon(target, confirmed_authorized=False, fetcher=None):
-    """Halka, safe recon - sirf HEAD status aur headers, koi content nahi.
+    """Light, safe recon - HEAD status and headers only, no content.
 
-    confirmed_authorized=True tabhi do jab owner ki permission ya program
-    scope pakka ho. fetcher(url, method) -> (status, headers) injectable
-    hai tests ke liye; method hamesha 'HEAD' jata hai.
+    Pass confirmed_authorized=True only when the owner's permission or the
+    program scope is confirmed. fetcher(url, method) -> (status, headers)
+    is injectable for tests; the method is always 'HEAD'.
     """
     domain = normalize_domain(target)
     reason = blocked_reason(domain)
     if reason:
         return "Recon blocked: " + reason
     if not confirmed_authorized:
-        return ("Recon blocked: Bro, pehle pakka karo ki is site ko test "
-                "karne ki permission / program scope hai, phir "
-                "confirmed_authorized=True ke saath chalao. Bina permission "
-                "test nahi hoga.")
+        return ("Recon blocked: first confirm that you have permission / program "
+                "scope to test this site, then run it with "
+                "confirmed_authorized=True. Without permission, "
+                "no testing will be done.")
     fetch = fetcher or _default_fetcher
     lines = ["Recon report: %s" % domain, ""]
 
     def check(path):
-        """(status, headers) ya (None, error message)."""
+        """(status, headers) or (None, error message)."""
         url = "https://%s%s" % (domain, path)
         try:
             status, headers = fetch(url, "HEAD")
@@ -405,37 +406,37 @@ def recon(target, confirmed_authorized=False, fetcher=None):
 
     status, headers, error = check("/")
     if error is not None:
-        lines.append("Homepage (HEAD /): check nahi hua (%s)" % error)
-        lines.append("Security headers: check nahi hua (homepage hi nahi khula)")
+        lines.append("Homepage (HEAD /): not checked (%s)" % error)
+        lines.append("Security headers: not checked (the homepage did not open)")
     else:
         lines.append("Homepage (HEAD /): status %d" % status)
         present = {str(k).lower() for k in headers.keys()}
         missing = [h for h in SECURITY_HEADERS if h.lower() not in present]
         if missing:
             lines.append("Missing security headers: " + ", ".join(missing))
-            lines.append("(Note bro: sirf missing headers Low hote hain, "
-                         "in par akela report nahi banta.)")
+            lines.append("(Note: missing headers alone are Low severity; "
+                         "they do not justify a report on their own.)")
         else:
-            lines.append("Security headers: sab maujood hain.")
+            lines.append("Security headers: all present.")
     for path, label in (("/robots.txt", "robots.txt"),
                         ("/.well-known/security.txt", "security.txt")):
         status, _headers, error = check(path)
         if error is not None:
-            lines.append("%s: check nahi hua (%s)" % (label, error))
+            lines.append("%s: not checked (%s)" % (label, error))
         else:
             lines.append("%s: status %d" % (label, status))
     for path in ("/.git/HEAD", "/.env"):
         status, _headers, error = check(path)
         if error is not None:
-            lines.append("%s: check nahi hua (%s)" % (path, error))
+            lines.append("%s: not checked (%s)" % (path, error))
         elif status == 200:
             lines.append(
-                "WARNING: %s par status 200 mila - ye exposed ho sakta "
-                "hai (redacted, content nahi dekha). Owner ko report karo, "
-                "khud content mat kholo." % path)
+                "WARNING: %s returned status 200 - it may be exposed "
+                "(redacted; content not viewed). Report it to the owner; "
+                "do not open the content yourself." % path)
         else:
-            lines.append("%s: status %d (exposed nahi lagta)" % (path, status))
+            lines.append("%s: status %d (does not appear exposed)" % (path, status))
     lines.append("")
-    lines.append("Note: /.env aur /.git/HEAD ka content download nahi kiya, "
-                 "sirf HEAD status check kiya hai.")
+    lines.append("Note: the content of /.env and /.git/HEAD was not downloaded; "
+                 "only the HEAD status was checked.")
     return "\n".join(lines)
